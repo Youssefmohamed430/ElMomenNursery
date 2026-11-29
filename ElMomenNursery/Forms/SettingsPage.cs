@@ -14,11 +14,14 @@ internal sealed class SettingsPage : UserControl
     private GroupBox _invoiceCard = null!;
     private GroupBox _lookupCard = null!;
     private GroupBox _backupCard = null!;
+    private GroupBox _colorsCard = null!;
+    private readonly Dictionary<string, Button> _colorButtons = new();
 
     public SettingsPage(IServiceScopeFactory scopes)
     {
         _scopes = scopes;
         Dock = DockStyle.Fill;
+        AutoScroll = true;
         BackColor = Color.FromArgb(245, 248, 246);
         RightToLeft = RightToLeft.Yes;
         Padding = new Padding(24);
@@ -42,7 +45,25 @@ internal sealed class SettingsPage : UserControl
         var backupButton = MainForm.CreateActionButton("إنشاء نسخة احتياطية", true); backupButton.Location = new Point(0, 82); backupButton.Width = 210; backupButton.Height = 42;
         backupButton.Click += async (_, _) => await CreateBackupAsync(backupButton);
         backup.Controls.AddRange([backupInfo, backupButton]);
-        Controls.AddRange([invoice, lookups, backup, title]);
+        var colors = _colorsCard = CreateCard("ألوان تمييز الصفوف", 220);
+        var colorFlow = new FlowLayoutPanel { Location = new Point(0, 34), Size = new Size(780, 118), AutoScroll = true, WrapContents = true, FlowDirection = FlowDirection.RightToLeft, BackColor = Color.White };
+        AddColor("الانقطاع لأكثر من 15 يومًا", RowHighlightPalette.InterruptedKey);
+        AddColor("اشتراك مستحق", RowHighlightPalette.PendingKey);
+        AddColor("اشتراك مدفوع جزئيًا", RowHighlightPalette.PartialKey);
+        AddColor("اشتراك مدفوع", RowHighlightPalette.PaidKey);
+        AddColor("اشتراك ملغي", RowHighlightPalette.CancelledKey);
+        AddColor("اشتراك معفى", RowHighlightPalette.WaivedKey);
+        AddColor("مخزون منخفض", RowHighlightPalette.LowStockKey);
+        void AddColor(string label, string key)
+        {
+            var button = new Button { Text = label, Width = 205, Height = 38, Margin = new Padding(6), FlatStyle = FlatStyle.Flat, Tag = key };
+            button.Click += (_, _) => { using var picker = new ColorDialog { Color = button.BackColor, FullOpen = true }; if (picker.ShowDialog(FindForm()) == DialogResult.OK) button.BackColor = picker.Color; };
+            _colorButtons.Add(key, button); colorFlow.Controls.Add(button);
+        }
+        var saveColors = MainForm.CreateActionButton("حفظ ألوان التمييز", true); saveColors.SetBounds(0, 164, 210, 42);
+        saveColors.Click += async (_, _) => await SaveRowColorsAsync(saveColors);
+        colors.Controls.AddRange([colorFlow, saveColors]);
+        Controls.AddRange([invoice, lookups, backup, colors, title]);
         Resize += (_, _) => LayoutCards();
         LayoutCards();
         Load += async (_, _) => await LoadSettingsAsync();
@@ -54,6 +75,21 @@ internal sealed class SettingsPage : UserControl
         var setting = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().Repository<AppSetting>()
             .FirstOrDefaultAsync(x => x.Key == "Invoices.FontSize");
         if (setting is not null && int.TryParse(setting.Value, out var value) && value is >= 8 and <= 18) _invoiceFont.Value = value;
+        await RowHighlightPalette.LoadAsync(scope.ServiceProvider);
+        foreach (var pair in _colorButtons) pair.Value.BackColor = RowHighlightPalette.Get(pair.Key);
+    }
+
+    private async Task SaveRowColorsAsync(Button button)
+    {
+        button.Enabled = false;
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            await RowHighlightPalette.SaveAsync(scope.ServiceProvider, _colorButtons.ToDictionary(x => x.Key, x => x.Value.BackColor));
+            AppDialog.ShowInformation(OwnerWindow(), "ألوان التمييز", "تم حفظ الألوان.");
+        }
+        catch { AppDialog.ShowInformation(OwnerWindow(), "ألوان التمييز", "تعذر حفظ الألوان. أعد المحاولة."); }
+        finally { if (!IsDisposed) button.Enabled = true; }
     }
 
     private async Task SaveInvoiceSettingsAsync()
@@ -104,6 +140,8 @@ internal sealed class SettingsPage : UserControl
         _invoiceCard.SetBounds(right - width, 58, width, 170);
         _lookupCard.SetBounds(right - width, 244, width, 140);
         _backupCard.SetBounds(right - width, 400, width, 140);
+        _colorsCard.SetBounds(right - width, 556, width, 220);
+        _colorsCard.Controls[0].Width = Math.Max(300, width - 50);
         var buttonLeft = width - 230;
         _invoiceFont.Left = width - 230;
         _invoiceFont.Width = 200;

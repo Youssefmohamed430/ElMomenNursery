@@ -301,9 +301,16 @@ public sealed class SubscriptionService : ISubscriptionService
         return WithNurserySettings(receipt, settings);
     }
     private static PaymentReceiptDto WithNurserySettings(PaymentReceiptDto receipt, IReadOnlyCollection<AppSetting> settings) => receipt with
-    { NurseryName = settings.FirstOrDefault(x => x.Key == "Nursery.Name")?.Value ?? "حضانة المؤمن",
+    { NurseryName = GetNurseryName(settings),
       NurseryAddress = settings.FirstOrDefault(x => x.Key == "Nursery.Address")?.Value,
       NurseryPhone = settings.FirstOrDefault(x => x.Key == "Nursery.Phone")?.Value };
+
+    private static string GetNurseryName(IReadOnlyCollection<AppSetting> settings)
+    {
+        var configuredName = settings.FirstOrDefault(x => x.Key == "Nursery.Name")?.Value;
+        return string.IsNullOrWhiteSpace(configuredName) || configuredName == "حضانة المؤمن"
+            ? "حضانة المؤمن الصغير" : configuredName;
+    }
 
     private static string SubscriptionValues(Subscription s, decimal paid) => $"childId={s.ChildId};period={s.PeriodStart:yyyy-MM-dd}..{s.PeriodEnd:yyyy-MM-dd};due={s.AmountDue};paid={paid};status={s.Status}";
     private static SubscriptionDto ToDto(Subscription s, decimal paid) => new() { Id = s.Id, ChildId = s.ChildId, ChildName = s.Child.FullName,

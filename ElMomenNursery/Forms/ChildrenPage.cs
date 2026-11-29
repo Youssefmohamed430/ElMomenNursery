@@ -165,6 +165,7 @@ internal sealed class ChildrenPage : UserControl
                 && bounds[1] + bounds[3] <= MaxFilterFieldBottom);
         var loadInProgress = false;
         var showingDeleted = false;
+        var childHighlights = new Dictionary<Guid, ChildRowHighlight>();
         var defaultGridTop = MinGridTop;
         AttachDraggableControls();
 
@@ -467,6 +468,7 @@ internal sealed class ChildrenPage : UserControl
                 {
                     var service = scope.ServiceProvider.GetRequiredService<IChildService>();
                     childrenResult = showingDeleted ? await service.GetDeletedChildrenAsync() : await service.GetChildrenAsync(filter);
+                    childHighlights = showingDeleted ? [] : await RowHighlightPalette.LoadChildrenAsync(scope.ServiceProvider);
                 }
                 if (page.IsDisposed || grid.IsDisposed || resultCount.IsDisposed)
                 {
@@ -506,6 +508,8 @@ internal sealed class ChildrenPage : UserControl
                         child.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"),
                         child.UpdatedAt?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? string.Empty);
                     grid.Rows[index].Tag = child.Id;
+                    if (childHighlights.TryGetValue(child.Id, out var highlight))
+                        grid.Rows[index].DefaultCellStyle.BackColor = RowHighlightPalette.For(highlight);
                 }
                 resultCount.Text = $"عدد الأطفال: {children.Count}";
             }

@@ -68,6 +68,12 @@ internal sealed class EfRepository<TEntity>(NurseryDbContext dbContext) : IRepos
         await Entities.AddAsync(entity, cancellationToken);
     }
 
+    public async ValueTask AddRangeAsync(IEnumerable<TEntity> entities, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        await Entities.AddRangeAsync(entities, cancellationToken);
+    }
+
     public void Update(TEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);

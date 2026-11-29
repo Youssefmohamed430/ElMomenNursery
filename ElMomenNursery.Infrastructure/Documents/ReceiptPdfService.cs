@@ -52,36 +52,35 @@ public sealed class ReceiptPdfService(string dataDirectory, PrinterOptions? prin
             page.Content().ContentFromRightToLeft().Column(column =>
             {
                 column.Spacing(4);
+                void AddPair(string label, string value, bool emphasizeValue = false) => Pair(column, label, value, fontSize, emphasizeValue);
                 column.Item().AlignCenter().Row(row =>
                 {
                     if (File.Exists(logo))
                     {
-                        row.ConstantItem(46).Height(38).Image(logo).FitArea();
+                        row.ConstantItem(58).Height(50).Image(logo).FitArea();
                         row.ConstantItem(4);
                     }
                     row.RelativeItem().Column(c =>
                     {
                         c.Item().AlignCenter().Text(receipt.NurseryName).Bold().FontSize(fontSize + 3);
-                        c.Item().AlignCenter().Text("إيصال سداد اشتراك").Bold().FontSize(fontSize + 1);
                         if (!string.IsNullOrWhiteSpace(receipt.NurseryAddress)) c.Item().AlignCenter().Text(receipt.NurseryAddress);
                         if (!string.IsNullOrWhiteSpace(receipt.NurseryPhone)) c.Item().AlignCenter().Text(receipt.NurseryPhone);
                     });
                 });
                 if (isCopy) column.Item().AlignCenter().Text("نسخة").Bold().FontSize(fontSize + 1);
-                Pair(column, "رقم الإيصال", receipt.ReceiptNumber);
-                Pair(column, "التاريخ والوقت", receipt.PaidAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"));
-                Pair(column, "الطفل", receipt.ChildName);
-                Pair(column, "فترة الاشتراك", $"{receipt.PeriodStart:dd/MM/yyyy} — {receipt.PeriodEnd:dd/MM/yyyy}");
+                AddPair("رقم الإيصال", receipt.ReceiptNumber);
+                AddPair("التاريخ والوقت", receipt.PaidAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"));
+                AddPair("الطفل", receipt.ChildName, emphasizeValue: true);
+                AddPair("فترة الاشتراك", $"{receipt.PeriodStart:dd/MM/yyyy} — {receipt.PeriodEnd:dd/MM/yyyy}");
                 column.Item().PaddingVertical(2).LineHorizontal(1).LineColor(Colors.Black);
-                Pair(column, "إجمالي المستحق", Money(receipt.AmountDue));
-                Pair(column, "المدفوع سابقًا", Money(receipt.PaidBefore));
-                Pair(column, "المدفوع الآن", Money(receipt.PaidNow));
-                Pair(column, "المتبقي", Money(receipt.RemainingAmount));
-                Pair(column, "طريقة الدفع", Method(receipt.PaymentMethod));
-                if (!string.IsNullOrWhiteSpace(receipt.Reference)) Pair(column, "المرجع", receipt.Reference);
-                Pair(column, "المستلم", receipt.ReceivedBy ?? "—");
-                if (!string.IsNullOrWhiteSpace(receipt.Notes)) Pair(column, "ملاحظات", receipt.Notes);
-                column.Item().PaddingTop(10).Text("توقيع المستلم: ____________________");
+                AddPair("إجمالي المستحق", Money(receipt.AmountDue));
+                AddPair("المدفوع سابقًا", Money(receipt.PaidBefore));
+                AddPair("المدفوع الآن", Money(receipt.PaidNow));
+                AddPair("المتبقي", Money(receipt.RemainingAmount));
+                AddPair("طريقة الدفع", Method(receipt.PaymentMethod));
+                if (!string.IsNullOrWhiteSpace(receipt.Reference)) AddPair("المرجع", receipt.Reference);
+                AddPair("المستلم", receipt.ReceivedBy ?? "—");
+                if (!string.IsNullOrWhiteSpace(receipt.Notes)) AddPair("ملاحظات", receipt.Notes);
                 column.Item().AlignCenter().PaddingTop(6).Text("شكرًا لتعاملكم معنا").FontSize(fontSize - 1);
             });
         })).GeneratePdf(path);
@@ -102,8 +101,12 @@ public sealed class ReceiptPdfService(string dataDirectory, PrinterOptions? prin
         }, cancellationToken);
     }
 
-    private static void Pair(ColumnDescriptor column, string label, string value) =>
-        column.Item().Row(row => { row.RelativeItem().Text(value); row.ConstantItem(62).Text(label).Bold(); });
+    private static void Pair(ColumnDescriptor column, string label, string value, float fontSize, bool emphasizeValue = false) =>
+        column.Item().Row(row =>
+        {
+            row.RelativeItem().Text(value).Bold().FontSize(emphasizeValue ? fontSize + 2 : fontSize);
+            row.ConstantItem(74).AlignRight().Text(label).FontSize(Math.Max(8, fontSize - 2));
+        });
     private static string Money(decimal value) => value.ToString("N2", System.Globalization.CultureInfo.GetCultureInfo("ar-EG")) + " ج.م";
     private static string Method(PaymentMethod method) => method switch { PaymentMethod.Cash => "نقدًا", PaymentMethod.BankTransfer => "تحويل بنكي", _ => "أخرى" };
 }

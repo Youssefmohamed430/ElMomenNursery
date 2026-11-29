@@ -43,7 +43,9 @@ internal sealed class ChildAttendancePage : UserControl
     private readonly Button _selectedAbsentOthersPresent = MakeButton("المحددون غياب والباقي حاضر", true);
     private readonly Button _refresh = MakeButton("تحديث");
     private readonly Button _history = MakeButton("سجل طفل لفترة");
+    private readonly Button _absenceAlerts = MakeButton("أطفال غائبون أكثر من 3 أيام");
     private List<ChildDailyAttendanceDto> _rows = [];
+    private Dictionary<Guid, ChildRowHighlight> _childHighlights = [];
     private readonly HashSet<Guid> _checkedChildren = [];
     private int _loadVersion;
 
@@ -77,7 +79,7 @@ internal sealed class ChildAttendancePage : UserControl
         filters.AddField("attendance.search", "بحث", _search, columnSpan: 3);
 
         var toolbar = new ActionToolbar { Name = "attendance.actions" };
-        toolbar.Add(_refresh, _history, _manual, _present, _absent, _checkout, _correct, _markAll, _selectedAbsentOthersPresent, exportSheet, export);
+        toolbar.Add(_refresh, _history, _absenceAlerts, _manual, _present, _absent, _checkout, _correct, _markAll, _selectedAbsentOthersPresent, exportSheet, export);
 
         _grid.Dock = DockStyle.None;
         _summary.Dock = DockStyle.None;
@@ -115,6 +117,29 @@ internal sealed class ChildAttendancePage : UserControl
             using var form = new ChildAttendanceHistoryForm(_scopes, _excelExportService, session.HasPermission("Attendance.Export"));
             form.ShowDialog(FindForm());
         };
+        _absenceAlerts.Click += async (_, _) => await UiGuard.RunAsync(this, "Attendance.AbsenceAlerts", async () =>
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IChildAttendanceService>().CheckAbsenceForThreeDays();
+            if (result.IsFailure) { ShowError(result.Error.Description); return; }
+            using var dialog = new Form { Text = "قائمة الأطفال الغائبين", Width = 900, Height = 480, MinimumSize = new Size(680, 360), StartPosition = FormStartPosition.CenterParent, RightToLeft = RightToLeft.Yes, RightToLeftLayout = true };
+            var table = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                MultiSelect = false, RowHeadersVisible = false, RightToLeft = RightToLeft.Yes, ScrollBars = ScrollBars.Both };
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "اسم الطفل", Width = 260 });
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "مدة الغياب (يوم)", Width = 150 });
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "آخر حضور", Width = 150 });
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "هاتف الأب", Width = 180 });
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "هاتف الأم", Width = 180 });
+            foreach (var child in result.Value)
+                table.Rows.Add(child.ChildName, child.AbsentDays, child.LastAttendanceDate.ToString("dd/MM/yyyy"), child.FatherPhone, child.MotherPhone);
+            if (result.Value.Count == 0) table.Rows.Add("لا توجد حالات غياب تتجاوز ثلاثة أيام.", "", "", "", "");
+            table.ColumnHeadersDefaultCellStyle.Font = new Font(table.Font, FontStyle.Bold);
+            table.ColumnHeadersDefaultCellStyle.BackColor = BrandPalette.SoftGreen;
+            table.EnableHeadersVisualStyles = false;
+            dialog.Controls.Add(table);
+            dialog.ShowDialog(FindForm());
+        }, "تعذر تحميل قائمة الغياب.");
         _grid.SelectionChanged += (_, _) => UpdateActions(); _grid.CellDoubleClick += async (_, _) => await OpenEditorAsync(correction: Selected()?.IsMarked == true);
         _grid.CellValueChanged += (_, e) => { if (e.RowIndex >= 0 && _grid.Rows[e.RowIndex].Tag is ChildDailyAttendanceDto r) { if (Convert.ToBoolean(_grid.Rows[e.RowIndex].Cells[0].Value)) _checkedChildren.Add(r.ChildId); else _checkedChildren.Remove(r.ChildId); UpdateActions(); } };
         _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid.IsCurrentCellDirty) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
@@ -148,6 +173,7 @@ internal sealed class ChildAttendancePage : UserControl
             var result = await service.GetDailyAttendanceAsync(new ChildDailyAttendanceQuery(DateOnly.FromDateTime(_date.Value), classId == Guid.Empty ? null : classId));
             if (IsDisposed || version != _loadVersion) return;
             if (result.IsFailure) { ShowError(result.Error.Description); return; }
+            _childHighlights = await RowHighlightPalette.LoadChildrenAsync(scope.ServiceProvider);
             _rows = result.Value.ToList(); Render(); RestoreSelection(selected);
         }, "تعذر تحميل حضور الأطفال.");
     }
@@ -166,6 +192,7 @@ internal sealed class ChildAttendancePage : UserControl
         {
             var index = _grid.Rows.Add(_checkedChildren.Contains(row.ChildId), row.ChildName, row.ClassroomNames, row.Status is null ? "لم يسجل" : AttendanceLabels.Status(row.Status.Value),
                 Time(row.CheckIn), Time(row.CheckOut), row.EntryMethod is null ? "—" : AttendanceLabels.Method(row.EntryMethod.Value), row.Notes ?? "");
+            if (_childHighlights.TryGetValue(row.ChildId, out var highlight)) _grid.Rows[index].DefaultCellStyle.BackColor = RowHighlightPalette.For(highlight);
             _grid.Rows[index].Tag = row;
         }
         var total = visible.Length;

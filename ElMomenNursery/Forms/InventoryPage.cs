@@ -50,6 +50,9 @@ public sealed class InventoryPage : UserControl
         var min = PriceBox(); var max = PriceBox(); var apply = CreateActionButton("تطبيق"); var clear = CreateActionButton("مسح الفلاتر");
         var add = CreateActionButton("إضافة صنف", true); var edit = CreateActionButton("تعديل"); var toggle = CreateActionButton("تفعيل / إيقاف"); var delete = CreateActionButton("حذف");
         var deleted = CreateActionButton("عرض المحذوفات"); var restore = CreateActionButton("استعادة"); var export = CreateActionButton("تصدير Excel");
+        var lowStock = CreateActionButton("الأصناف منخفضة المخزون");
+        var exportStock = CreateActionButton("تصدير جرد المخزون");
+        var salesReport = CreateActionButton("تقرير مبيعات المنتجات");
         var count = CountLabel(); var grid = CreateGrid(["الصنف", "الفئة", "الكمية (قطعة)", "سعر الوحدة", "الحالة"]);
         var items = new List<InventoryItemDto>(); var showingDeleted = false; var busy = false; var loadVersion = 0; var reloadPending = false;
         _refreshItems = LoadItems;
@@ -57,6 +60,7 @@ public sealed class InventoryPage : UserControl
         add.Visible = edit.Visible = toggle.Visible = delete.Visible = canManage;
         deleted.Visible = _session?.HasPermission("Inventory.Restore") == true; restore.Visible = false;
         export.Visible = _session?.HasPermission("Inventory.Export") == true;
+        exportStock.Visible = salesReport.Visible = export.Visible;
         category.Width = 180; status.Width = 130; min.Width = max.Width = 100;
         var filters = new FilterCard { Name = "inventory.items.filters" };
         filters.AddField("inventory.items.search", "اسم الصنف", search, 2);
@@ -66,7 +70,7 @@ public sealed class InventoryPage : UserControl
         filters.AddField("inventory.items.max", "أعلى سعر", max);
         filters.AddActions(apply, clear);
         var actions = new ActionToolbar { Name = "inventory.items.actions" };
-        actions.Add(add, edit, toggle, delete, deleted, restore, export);
+        actions.Add(add, edit, toggle, delete, lowStock, deleted, restore, exportStock, salesReport, export);
         actions.ArrangeItems(Math.Max(240, root.ClientSize.Width - root.Padding.Horizontal));
         count.Dock = DockStyle.None; count.Height = 30; grid.Dock = DockStyle.None;
         root.Controls.Add(grid); root.Controls.Add(count); root.Controls.Add(actions); root.Controls.Add(filters);
@@ -79,6 +83,15 @@ public sealed class InventoryPage : UserControl
         root.Resize += (_, _) => LayoutItems(); LayoutItems();
 
         apply.Click += async (_, _) => await LoadItems(); clear.Click += async (_, _) => { search.Clear(); category.SelectedIndex = 0; status.SelectedIndex = 0; min.Clear(); max.Clear(); await LoadItems(); };
+        lowStock.Click += async (_, _) => await UiGuard.RunAsync(this, "Inventory.LowStock", async () =>
+        {
+            await using var scope = _scopes!.CreateAsyncScope();
+            await RowHighlightPalette.LoadAsync(scope.ServiceProvider);
+            var result = await scope.ServiceProvider.GetRequiredService<IInventoryItemService>().CheckStock();
+            if (result.IsFailure) { ResultPresenter.Present(this, "الأصناف منخفضة المخزون", result); return; }
+            items = result.Value.ToList(); showingDeleted = false; Render();
+            count.Text = $"الأصناف منخفضة المخزون: {items.Count}";
+        }, "تعذر تحميل الأصناف منخفضة المخزون.");
         search.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await LoadItems(); } };
         add.Click += async (_, _) => { using var form = new InventoryItemEditorForm(_scopes); if (form.ShowDialog(this) == DialogResult.OK) await LoadItems(); };
         edit.Click += async (_, _) => await EditSelected(); grid.CellDoubleClick += async (_, _) => await EditSelected();
@@ -86,6 +99,8 @@ public sealed class InventoryPage : UserControl
         deleted.Click += async (_, _) => { showingDeleted = !showingDeleted; loadVersion++; deleted.Text = showingDeleted ? "عرض الأصناف" : "عرض المحذوفات"; restore.Visible = showingDeleted && _session?.HasPermission("Inventory.Restore") == true; add.Visible = edit.Visible = toggle.Visible = delete.Visible = !showingDeleted && canManage; export.Visible = !showingDeleted && _session?.HasPermission("Inventory.Export") == true; filters.Enabled = !showingDeleted; await LoadItems(); };
         restore.Click += async (_, _) => await RestoreItem();
         export.Click += async (_, _) => await GridExcelExport.SaveAsync(this, grid, _excel!, "تصدير الأصناف", "الأصناف");
+        exportStock.Click += async (_, _) => await ExportAllStockAsync();
+        salesReport.Click += (_, _) => { using var form = new InventorySalesReportForm(_scopes!, _excel!); form.ShowDialog(this); };
         if (_scopes is not null) _ = UiGuard.RunAsync(this, "Inventory.LoadLookups", LoadLookups);
         if (_scopes is not null) _ = UiGuard.RunAsync(this, "Inventory.LoadItems", LoadItems);
 
@@ -109,6 +124,7 @@ public sealed class InventoryPage : UserControl
                 Result<IReadOnlyList<InventoryItemDto>> result;
                 await using (var scope = _scopes.CreateAsyncScope())
                 {
+                    await RowHighlightPalette.LoadAsync(scope.ServiceProvider);
                     var svc = scope.ServiceProvider.GetRequiredService<IInventoryItemService>();
                     if (showingDeleted) result = await svc.GetDeletedItemsAsync();
                     else
@@ -134,6 +150,7 @@ public sealed class InventoryPage : UserControl
             {
                 var idx = grid.Rows.Add(row.Name, row.CategoryName, row.Quantity.ToString("N0"), row.UnitPrice.ToString("N2") + " ج.م", row.IsActive ? "نشط" : "موقوف");
                 grid.Rows[idx].Tag = row.Id;
+                if (row.IsActive && row.Quantity < 5) grid.Rows[idx].DefaultCellStyle.BackColor = RowHighlightPalette.Get(RowHighlightPalette.LowStockKey);
             }
             count.Text = $"عدد الأصناف: {items.Count}";
         }
@@ -273,6 +290,27 @@ public sealed class InventoryPage : UserControl
             }, "تعذر استعادة الفئة.");
         }
         return root;
+    }
+
+    private async Task ExportAllStockAsync()
+    {
+        if (_scopes is null || _excel is null) return;
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IInventoryItemService>().GetItemsAsync(new InventoryItemFilter());
+            if (result.IsFailure) { ResultPresenter.Present(this, "تصدير جرد المخزون", result); return; }
+            using var picker = new SaveFileDialog { Title = "تصدير جرد المخزون", Filter = "ملف Excel (*.xlsx)|*.xlsx",
+                DefaultExt = "xlsx", AddExtension = true, FileName = $"جرد_المخزون_{DateTime.Now:yyyyMMdd_HHmm}.xlsx", OverwritePrompt = true };
+            if (picker.ShowDialog(this) != DialogResult.OK) return;
+            IReadOnlyList<IReadOnlyList<string?>> rows = result.Value.Select(x => (IReadOnlyList<string?>)
+                new string?[] { x.Name, x.CategoryName, x.Quantity.ToString("N0"), x.UnitPrice.ToString("N2") + " ج.م", x.IsActive ? "نشط" : "موقوف" }).ToArray();
+            var data = new ExcelExportData("جرد المخزون", ["الصنف", "الفئة", "الكمية المتاحة", "سعر الوحدة", "الحالة"], rows,
+                "جرد المخزون شامل الأصناف صفرية الكمية", "كل الأصناف النشطة والموقوفة، بما فيها صفرية الكمية");
+            var exportResult = await _excel.ExportAsync(data, picker.FileName);
+            ResultPresenter.Present(this, "تصدير جرد المخزون", exportResult);
+        }
+        catch { AppDialog.ShowInformation(this, "تصدير جرد المخزون", "تعذر إنشاء ملف Excel."); }
     }
 
     private static ComboBox Picker(params string[] values) { var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 10F), RightToLeft = RightToLeft.Yes }; c.Items.AddRange(values); c.SelectedIndex = 0; return c; }

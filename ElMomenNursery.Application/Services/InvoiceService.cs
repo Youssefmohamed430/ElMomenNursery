@@ -12,6 +12,24 @@ public sealed class InvoiceService(IUnitOfWork uow, ILogger<InvoiceService> logg
             x.Status, x.PaymentMethod, x.PaymentReference,
             x.Lines.Select(line => new InvoiceReceiptLineDto(line.ItemNameSnapshot, line.UnitPriceSnapshot, line.Quantity, line.LineTotal)).ToArray())).ToArray());
     }
+
+    public async Task<Result<IReadOnlyList<InventorySalesSummaryDto>>> GetInventorySalesSummaryAsync(DateOnly start, DateOnly end, CancellationToken ct = default)
+    {
+        if (!Allowed("Inventory.Export")) return InventoryErrors.PermissionDenied;
+        if (start == default || end < start) return new Error("Invoices.InvalidDateRange", "حدد فترة تاريخ صحيحة.");
+        var lines = await uow.Repository<InvoiceLine>().Query()
+            .Where(x => x.InventoryItemId != null && x.Invoice.Status == InvoiceStatus.Posted
+                && x.Invoice.InvoiceDate >= start && x.Invoice.InvoiceDate <= end)
+            .Select(x => new { ItemId = x.InventoryItemId!.Value, x.ItemNameSnapshot, x.Quantity, x.LineTotal, x.Invoice.InvoiceDate })
+            .ToListAsync(ct);
+        IReadOnlyList<InventorySalesSummaryDto> rows = lines.GroupBy(x => x.ItemId).Select(group =>
+        {
+            var name = group.OrderByDescending(x => x.InvoiceDate).ThenBy(x => x.ItemNameSnapshot, StringComparer.CurrentCulture).First().ItemNameSnapshot;
+            return new InventorySalesSummaryDto(group.Key, name, group.Sum(x => x.Quantity), group.Sum(x => x.LineTotal));
+        }).OrderBy(x => x.ItemName, StringComparer.CurrentCulture).ToArray();
+        return Result.Success(rows);
+    }
+
     private bool Allowed(string permission) => PermissionGuard.Check(permissions, permission) is null;
 
     public async Task<Result<IReadOnlyList<InventoryItemDto>>> GetAvailableItemsAsync(CancellationToken ct = default)
@@ -131,8 +149,15 @@ public sealed class InvoiceService(IUnitOfWork uow, ILogger<InvoiceService> logg
         invoice.Id, invoice.InvoiceNumber, now, invoice.CustomerName, child?.FullName,
         invoice.Lines.Select(x => new InvoiceReceiptLineDto(x.ItemNameSnapshot, x.UnitPriceSnapshot, x.Quantity, x.LineTotal)).ToArray(),
         invoice.TotalAmount, method, invoice.PaymentReference, issuedByName, invoice.Notes,
-        settings.FirstOrDefault(x => x.Key == "Nursery.Name")?.Value ?? "حضانة المؤمن",
+        NurseryName(settings),
         settings.FirstOrDefault(x => x.Key == "Nursery.Address")?.Value,
         settings.FirstOrDefault(x => x.Key == "Nursery.Phone")?.Value);
+
+    private static string NurseryName(IReadOnlyCollection<AppSetting> settings)
+    {
+        var configuredName = settings.FirstOrDefault(x => x.Key == "Nursery.Name")?.Value;
+        return string.IsNullOrWhiteSpace(configuredName) || configuredName == "حضانة المؤمن"
+            ? "حضانة المؤمن الصغير" : configuredName;
+    }
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

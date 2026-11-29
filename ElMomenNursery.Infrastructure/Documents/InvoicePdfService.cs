@@ -54,27 +54,27 @@ public sealed class InvoicePdfService(string dataDirectory, IServiceScopeFactory
                     page.Content().ContentFromRightToLeft().Column(column =>
                     {
                         column.Spacing(4);
+                        void AddPair(string label, string value, bool emphasizeValue = false) => Pair(column, label, value, fontSize, emphasizeValue);
                         column.Item().AlignCenter().Row(row =>
                         {
                             if (File.Exists(logo))
                             {
-                                row.ConstantItem(46).Height(38).Image(logo).FitArea();
+                                row.ConstantItem(58).Height(50).Image(logo).FitArea();
                                 row.ConstantItem(4);
                             }
                             row.RelativeItem().Column(header =>
                             {
                                 header.Item().AlignCenter().Text(invoice.NurseryName).Bold().FontSize(fontSize + 3);
-                                header.Item().AlignCenter().Text("فاتورة بيع").Bold().FontSize(fontSize + 1);
                                 if (!string.IsNullOrWhiteSpace(invoice.NurseryAddress)) header.Item().AlignCenter().Text(invoice.NurseryAddress);
                                 if (!string.IsNullOrWhiteSpace(invoice.NurseryPhone)) header.Item().AlignCenter().Text(invoice.NurseryPhone);
                             });
                         });
 
                         column.Item().PaddingVertical(2).LineHorizontal(1).LineColor(Colors.Black);
-                        Pair(column, "رقم الفاتورة", invoice.InvoiceNumber);
-                        Pair(column, "التاريخ والوقت", invoice.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", CultureInfo.GetCultureInfo("ar-EG")));
+                        AddPair("رقم الفاتورة", invoice.InvoiceNumber);
+                        AddPair("التاريخ والوقت", invoice.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", CultureInfo.GetCultureInfo("ar-EG")));
                         var customer = invoice.ChildName ?? invoice.CustomerName;
-                        if (!string.IsNullOrWhiteSpace(customer)) Pair(column, invoice.ChildName is null ? "العميل" : "الطفل", customer);
+                        if (!string.IsNullOrWhiteSpace(customer)) AddPair(invoice.ChildName is null ? "العميل" : "الطفل", customer, emphasizeValue: invoice.ChildName is not null);
 
                         column.Item().PaddingVertical(2).LineHorizontal(1).LineColor(Colors.Black);
                         foreach (var line in invoice.Lines)
@@ -92,15 +92,14 @@ public sealed class InvoicePdfService(string dataDirectory, IServiceScopeFactory
                         }
 
                         column.Item().PaddingVertical(2).LineHorizontal(1).LineColor(Colors.Black);
-                        Pair(column, "إجمالي الفاتورة", Money(invoice.TotalAmount), bold: true);
-                        Pair(column, "المدفوع سابقًا", Money(0));
-                        Pair(column, "المدفوع الآن", Money(invoice.TotalAmount), bold: true);
-                        Pair(column, "المتبقي", Money(0));
-                        Pair(column, "طريقة الدفع", Method(invoice.PaymentMethod));
-                        if (!string.IsNullOrWhiteSpace(invoice.Reference)) Pair(column, "المرجع", invoice.Reference);
-                        Pair(column, "مُصدر الفاتورة", invoice.IssuedByName ?? "—");
-                        if (!string.IsNullOrWhiteSpace(invoice.Notes)) Pair(column, "ملاحظات", invoice.Notes);
-                        column.Item().PaddingTop(8).Text("توقيع المستلم: ____________________");
+                        AddPair("إجمالي الفاتورة", Money(invoice.TotalAmount));
+                        AddPair("المدفوع سابقًا", Money(0));
+                        AddPair("المدفوع الآن", Money(invoice.TotalAmount));
+                        AddPair("المتبقي", Money(0));
+                        AddPair("طريقة الدفع", Method(invoice.PaymentMethod));
+                        if (!string.IsNullOrWhiteSpace(invoice.Reference)) AddPair("المرجع", invoice.Reference);
+                        AddPair("مُصدر الفاتورة", invoice.IssuedByName ?? "—");
+                        if (!string.IsNullOrWhiteSpace(invoice.Notes)) AddPair("ملاحظات", invoice.Notes);
                         column.Item().AlignCenter().PaddingTop(5).Text("شكرًا لتعاملكم معنا").FontSize(Math.Max(8, fontSize - 1));
                     });
                 })).GeneratePdf(path);
@@ -119,12 +118,11 @@ public sealed class InvoicePdfService(string dataDirectory, IServiceScopeFactory
         }, cancellationToken);
     }
 
-    private static void Pair(ColumnDescriptor column, string label, string value, bool bold = false) =>
+    private static void Pair(ColumnDescriptor column, string label, string value, float fontSize, bool emphasizeValue = false) =>
         column.Item().Row(row =>
         {
-            var valueText = row.RelativeItem().Text(value);
-            if (bold) valueText.Bold();
-            row.ConstantItem(64).AlignRight().Text(label).Bold();
+            row.RelativeItem().Text(value).Bold().FontSize(emphasizeValue ? fontSize + 2 : fontSize);
+            row.ConstantItem(74).AlignRight().Text(label).FontSize(Math.Max(8, fontSize - 2));
         });
 
     private static string Money(decimal value) => value.ToString("N2", CultureInfo.GetCultureInfo("ar-EG")) + " ج.م";

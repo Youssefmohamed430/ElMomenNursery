@@ -5,6 +5,8 @@ namespace ElMomenNursery.Application.IServices;
 
 public interface IChildAttendanceService
 {
+    Task<Result<IReadOnlyList<AbsenceAlertDto>>> CheckAbsenceForThreeDays(CancellationToken cancellationToken = default);
+    Task<Result<IReadOnlyList<AbsenceAlertDto>>> CheckAbsenceForFifteenDays(CancellationToken cancellationToken = default);
     Task<Result<IReadOnlyList<ChildDailyAttendanceDto>>> GetDailyAttendanceAsync(ChildDailyAttendanceQuery query, CancellationToken cancellationToken = default);
     Task<Result<IReadOnlyList<AttendanceChildOptionDto>>> GetChildrenForHistorySelectionAsync(CancellationToken cancellationToken = default);
     Task<Result<IReadOnlyList<AttendanceChildOptionDto>>> GetChildrenForAttendanceSheetAsync(Guid classroomId, DateOnly start, DateOnly end, CancellationToken cancellationToken = default);

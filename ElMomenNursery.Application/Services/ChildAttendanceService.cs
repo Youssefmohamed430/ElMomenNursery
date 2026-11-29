@@ -371,16 +371,8 @@ public sealed class ChildAttendanceService(IUnitOfWork unitOfWork, ILogger<Child
                 messages.Add($"تنبيه: اشتراك الطفل غير مسدد بالكامل بعد مرور 3 أيام من بدايته. المتبقي {subscription.AmountDue - paid:0.##} جنيه.");
         }
 
-        if (subscription is not null)
-        {
-            var absentDays = await unitOfWork.Repository<ChildAttendance>().Query()
-                .CountAsync(x => x.ChildId == childId && x.AttendanceDate >= subscription.PeriodStart
-                    && x.AttendanceDate <= attendanceDate && x.Status == AttendanceStatus.Absent, ct);
-            var fineAfterDays = await GetIntegerSettingAsync("Attendance.AbsenceFineAfterDays", 15, ct);
-            var fineAmount = await GetIntegerSettingAsync("Attendance.AbsenceFineAmount", 50, ct);
-            if (absentDays >= fineAfterDays)
-                messages.Add($"تنبيه: تم تسجيل غياب الطفل {fineAfterDays} يومًا منذ بداية الاشتراك. الغرامة المستحقة {fineAmount} جنيهًا.");
-        }
+        var interruptionAlert = await GetInterruptionAlertAsync(childId, subscription, attendanceDate, ct);
+        if (interruptionAlert is not null) messages.Add(interruptionAlert);
 
             return messages.Count == 0 ? null : string.Join(Environment.NewLine, messages);
         }
@@ -401,6 +393,52 @@ public sealed class ChildAttendanceService(IUnitOfWork unitOfWork, ILogger<Child
         return setting is not null && int.TryParse(setting.Value, System.Globalization.NumberStyles.Integer,
             System.Globalization.CultureInfo.InvariantCulture, out var value) && value > 0 ? value : defaultValue;
     }
+
+    private async Task<string?> GetInterruptionAlertAsync(Guid childId, Subscription? subscription, DateOnly attendanceDate, CancellationToken ct)
+    {
+        if (subscription is null) return null;
+        var absentDays = await unitOfWork.Repository<ChildAttendance>().Query()
+            .CountAsync(x => x.ChildId == childId && x.AttendanceDate >= subscription.PeriodStart
+                && x.AttendanceDate <= attendanceDate && x.Status == AttendanceStatus.Absent, ct);
+
+        var days = await GetIntegerSettingAsync("Attendance.AbsenceFineAfterDays", 15, ct);
+
+        if (absentDays < days) return null;
+        var amount = await GetIntegerSettingAsync("Attendance.AbsenceFineAmount", 50, ct);
+        return $"تنبيه: تم تسجيل غياب الطفل {days} يومًا منذ بداية الاشتراك. الغرامة المستحقة {amount} جنيهًا.";
+    }
+
+    public async Task<Result<IReadOnlyList<AbsenceAlertDto>>> CheckAbsenceForThreeDays(CancellationToken cancellationToken = default)
+        => await GetAbsenceAlertsAsync(3, cancellationToken);
+
+    public async Task<Result<IReadOnlyList<AbsenceAlertDto>>> CheckAbsenceForFifteenDays(CancellationToken cancellationToken = default)
+        => await GetAbsenceAlertsAsync(15, cancellationToken);
+
+    private async Task<Result<IReadOnlyList<AbsenceAlertDto>>> GetAbsenceAlertsAsync(int days, CancellationToken cancellationToken)
+    {
+        var permissionError = PermissionGuard.Check(permissions, "Attendance.View", AttendanceErrors.PermissionDenied);
+        if (permissionError is not null) return permissionError;
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var children = await unitOfWork.Repository<Child>().ListAsync(x => x.IsRegistrationComplete && x.EnrollmentDate <= today, cancellationToken: cancellationToken);
+
+        var childIds = children.Select(x => x.Id).ToArray();
+
+        var attendance = childIds.Length == 0 ? [] : await unitOfWork.Repository<ChildAttendance>().ListAsync(
+            x => childIds.Contains(x.ChildId) && x.AttendanceDate <= today, cancellationToken: cancellationToken);
+
+        var latest = attendance.GroupBy(x => x.ChildId).ToDictionary(g => g.Key, g => g.Max(x => x.AttendanceDate));
+
+        IReadOnlyList<AbsenceAlertDto> alerts = children.Select(child =>
+            new { Child = child, Last = latest.GetValueOrDefault(child.Id, child.EnrollmentDate) })
+            .Where(x => today.DayNumber - x.Last.DayNumber > days)
+            .OrderBy(x => x.Last).ThenBy(x => x.Child.FullName)
+            .Select(x => new AbsenceAlertDto(x.Child.Id, x.Child.FullName, x.Child.FatherPhone, x.Child.MotherPhone,
+                x.Last, today.DayNumber - x.Last.DayNumber)).ToArray();
+
+        return Result.Success(alerts);
+    }
+
     private static ChildAttendanceDto ToDto(ChildAttendance x) => new(x.Id, x.ChildId, x.AttendanceDate, x.Status, x.CheckInTime, x.CheckOutTime, x.EntryMethod, x.Notes);
     private static bool IsDuplicate(DbUpdateException ex) => ex.GetBaseException().Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase) && ex.GetBaseException().Message.Contains("ChildAttendances", StringComparison.OrdinalIgnoreCase);
 }

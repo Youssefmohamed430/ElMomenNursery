@@ -1,6 +1,8 @@
+
 namespace ElMomenNursery.Application.Services;
 
-public sealed class InventoryItemService(IUnitOfWork unitOfWork, ILogger<InventoryItemService> logger, IPermissionService permissions, ISessionManager sessions) : IInventoryItemService
+public sealed class InventoryItemService(IUnitOfWork unitOfWork, ILogger<InventoryItemService> logger,
+    IPermissionService permissions, ISessionManager sessions) : IInventoryItemService
 {
     public async Task<Result<IReadOnlyList<InventoryItemDto>>> GetItemsAsync(InventoryItemFilter filter, CancellationToken cancellationToken = default)
     {
@@ -21,6 +23,8 @@ public sealed class InventoryItemService(IUnitOfWork unitOfWork, ILogger<Invento
             && (filter.MinPrice is null || x.UnitPrice >= filter.MinPrice)
             && (filter.MaxPrice is null || x.UnitPrice <= filter.MaxPrice))
             .OrderBy(x => x.Category.Name, StringComparer.CurrentCulture).ThenBy(x => x.Name, StringComparer.CurrentCulture).Select(x => ToDto(x, x.Category.Name)).ToArray();
+
+
         return Result.Success<IReadOnlyList<InventoryItemDto>>(result);
     }
 
@@ -133,4 +137,12 @@ public sealed class InventoryItemService(IUnitOfWork unitOfWork, ILogger<Invento
     private static string Values(InventoryItem x) => $"الاسم: {x.Name}; الفئة: {x.Category?.Name}; السعر: {x.UnitPrice:0.00}; الكمية: {x.Quantity} قطعة; الحالة: {(x.IsActive ? "نشط" : "موقوف")}";
     private static InventoryItemDto ToDto(InventoryItem x, string? categoryName = null) => new() { Id = x.Id, Name = x.Name, CategoryId = x.CategoryId, CategoryName = categoryName ?? x.Category?.Name ?? string.Empty, UnitPrice = x.UnitPrice, Quantity = x.Quantity, IsActive = x.IsActive, CategoryIsActive = x.Category?.IsActive ?? false };
 
+    public async Task<Result<IReadOnlyList<InventoryItemDto>>> CheckStock(CancellationToken cancellationToken = default)
+    {
+        if (!Allowed("Inventory.View")) return InventoryErrors.PermissionDenied;
+        var rows = await unitOfWork.Repository<InventoryItem>().Query().Include(x => x.Category)
+            .Where(x => x.IsActive && x.Quantity < 5).OrderBy(x => x.Quantity).ThenBy(x => x.Name)
+            .ToListAsync(cancellationToken);
+        return Result.Success<IReadOnlyList<InventoryItemDto>>(rows.Select(x => ToDto(x)).ToArray());
+    }
 }

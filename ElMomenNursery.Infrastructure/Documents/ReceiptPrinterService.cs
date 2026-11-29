@@ -62,7 +62,7 @@ public sealed class ReceiptPrinterService(PrinterOptions options) : IReceiptPrin
                 if (File.Exists(logoPath))
                 {
                     using var logo = Image.FromFile(logoPath);
-                    var maxWidth = Math.Min(72f, textWidth * .28f);
+                    var maxWidth = Math.Min(88f, textWidth * .36f);
                     var ratio = maxWidth / logo.Width;
                     var logoHeight = logo.Height * ratio;
                     graphics.DrawImage(logo, bounds.Left + (textWidth - maxWidth) / 2, y, maxWidth, logoHeight);
@@ -100,7 +100,6 @@ public sealed class ReceiptPrinterService(PrinterOptions options) : IReceiptPrin
         var lines = new List<ReceiptLine>
         {
             new(receipt.NurseryName, true, true),
-            new("إيصال سداد اشتراك", true),
         };
         if (!string.IsNullOrWhiteSpace(receipt.NurseryAddress)) lines.Add(new(receipt.NurseryAddress));
         if (!string.IsNullOrWhiteSpace(receipt.NurseryPhone)) lines.Add(new(receipt.NurseryPhone));
@@ -108,7 +107,7 @@ public sealed class ReceiptPrinterService(PrinterOptions options) : IReceiptPrin
         lines.Add(new("────────────────────────"));
         lines.Add(new($"رقم الإيصال: {receipt.ReceiptNumber}"));
         lines.Add(new($"التاريخ: {receipt.PaidAt.ToLocalTime():dd/MM/yyyy HH:mm}"));
-        lines.Add(new($"الطفل: {receipt.ChildName}"));
+        lines.Add(new($"الطفل: {receipt.ChildName}", true));
         lines.Add(new($"الفترة: {receipt.PeriodStart:dd/MM/yyyy} — {receipt.PeriodEnd:dd/MM/yyyy}"));
         lines.Add(new("────────────────────────"));
         lines.Add(new($"المستحق: {Money(receipt.AmountDue)}"));
@@ -119,7 +118,6 @@ public sealed class ReceiptPrinterService(PrinterOptions options) : IReceiptPrin
         if (!string.IsNullOrWhiteSpace(receipt.Reference)) lines.Add(new($"المرجع: {receipt.Reference}"));
         lines.Add(new($"المستلم: {receipt.ReceivedBy ?? "—"}"));
         if (!string.IsNullOrWhiteSpace(receipt.Notes)) lines.Add(new($"ملاحظات: {receipt.Notes}"));
-        lines.Add(new("توقيع المستلم: ____________________"));
         lines.Add(new("شكرًا لتعاملكم معنا", true));
         return lines;
     }

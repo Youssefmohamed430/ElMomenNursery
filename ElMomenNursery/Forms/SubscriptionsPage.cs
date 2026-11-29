@@ -121,6 +121,7 @@ public sealed class SubscriptionsPage : UserControl
             var status = _status.SelectedItem?.ToString() switch { "مستحق" => SubscriptionStatus.Pending, "مدفوع جزئيًا" => SubscriptionStatus.PartiallyPaid, "مدفوع" => SubscriptionStatus.Paid, "ملغي" => SubscriptionStatus.Cancelled, "معفى" => SubscriptionStatus.Waived, _ => (SubscriptionStatus?)null };
             await using var scope = _scopes.CreateAsyncScope();
             var svc = scope.ServiceProvider.GetRequiredService<ISubscriptionService>();
+            await RowHighlightPalette.LoadAsync(scope.ServiceProvider);
             var result = await svc.GetSubscriptionsAsync(new SubscriptionFilter { SearchText = _search.Text, Status = status,
                 ClassroomId = (_classroom.SelectedItem as ClassroomFilterOptionDto)?.Id is Guid id && id != Guid.Empty ? id : null,
                 PeriodFrom = _from.Checked ? DateOnly.FromDateTime(_from.Value) : null, PeriodTo = _to.Checked ? DateOnly.FromDateTime(_to.Value) : null, OnlyWithBalance = _balance.Checked });
@@ -137,6 +138,7 @@ public sealed class SubscriptionsPage : UserControl
         {
             var i = _grid.Rows.Add(row.ChildName, row.PeriodStart.ToString("dd/MM/yyyy"), row.PeriodEnd.ToString("dd/MM/yyyy"),
                 row.AmountDue.ToString("N2"), row.PaidAmount.ToString("N2"), row.RemainingAmount.ToString("N2"), StatusName(row.Status), row.Notes ?? "—", row.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy"), row.Id);
+            _grid.Rows[i].DefaultCellStyle.BackColor = RowHighlightPalette.For(RowHighlightPalette.FromStatus(row.Status));
             _grid.Rows[i].Tag = row.Id; if (keep == row.Id) { _grid.Rows[i].Selected = true; _grid.CurrentCell = _grid.Rows[i].Cells[0]; }
         }
         _summary.Text = $"عدد الاشتراكات: {_rows.Count}  |  المستحق: {_rows.Sum(x => x.AmountDue):N2}  |  المدفوع: {_rows.Sum(x => x.PaidAmount):N2}  |  المتبقي: {_rows.Sum(x => x.RemainingAmount):N2}"; UpdateActions();
