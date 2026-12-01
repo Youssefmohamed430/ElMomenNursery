@@ -46,7 +46,9 @@ public sealed class SubscriptionsPage : UserControl
         _to.Value = new DateTime(currentMonth.Year, currentMonth.Month, DateTime.DaysInMonth(currentMonth.Year, currentMonth.Month));
         _from.Checked = true;
         _to.Checked = true;
-        _grid.Columns.AddRange([new DataGridViewTextBoxColumn { HeaderText = "الطفل" }, new DataGridViewTextBoxColumn { HeaderText = "من" }, new DataGridViewTextBoxColumn { HeaderText = "إلى" }, new DataGridViewTextBoxColumn { HeaderText = "المستحق" },
+        _grid.Columns.AddRange([new DataGridViewButtonColumn { Name = "payPartial", HeaderText = "دفعة جزئية", FlatStyle = FlatStyle.Flat, Width = 68 },
+            new DataGridViewButtonColumn { Name = "payFull", HeaderText = "دفع كامل", FlatStyle = FlatStyle.Flat, Width = 68 },
+            new DataGridViewTextBoxColumn { HeaderText = "الطفل" }, new DataGridViewTextBoxColumn { HeaderText = "من" }, new DataGridViewTextBoxColumn { HeaderText = "إلى" }, new DataGridViewTextBoxColumn { HeaderText = "المستحق" },
             new DataGridViewTextBoxColumn { HeaderText = "المدفوع" }, new DataGridViewTextBoxColumn { HeaderText = "المتبقي" }, new DataGridViewTextBoxColumn { HeaderText = "الحالة" },
             new DataGridViewTextBoxColumn { HeaderText = "ملاحظات" }, new DataGridViewTextBoxColumn { HeaderText = "تاريخ الإضافة" }, new DataGridViewTextBoxColumn { Visible = false }]);
         _add.Visible = session.HasPermission("Subscriptions.Manage"); _edit.Visible = _cancel.Visible = _delete.Visible = session.HasPermission("Subscriptions.Manage");
@@ -93,6 +95,17 @@ public sealed class SubscriptionsPage : UserControl
         _receipt.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Receipt", PrintAsync);
         _export.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Export", () => GridExcelExport.SaveAsync((IWin32Window?)FindForm() ?? this, _grid, _excel, "تصدير الاشتراكات", "الاشتراكات"));
         _grid.SelectionChanged += (_, _) => UpdateActions();
+        _grid.Columns["payPartial"]!.Visible = _grid.Columns["payFull"]!.Visible = session.HasPermission("Payments.Create");
+        _grid.CellClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 || _grid.Rows[e.RowIndex].Tag is not Guid subscriptionId) return;
+            var row = _rows.FirstOrDefault(x => x.Id == subscriptionId);
+            if (row is null || row.RemainingAmount <= 0) return;
+            if (_grid.Columns[e.ColumnIndex].Name == "payFull")
+                _ = UiGuard.RunAsync(this, "Subscriptions.QuickPayFull", () => RecordQuickPaymentAsync(row, false));
+            else if (_grid.Columns[e.ColumnIndex].Name == "payPartial")
+                _ = UiGuard.RunAsync(this, "Subscriptions.QuickPayPartial", () => RecordQuickPaymentAsync(row, true));
+        };
         _grid.KeyDown += (_, e) => { if (e.KeyCode == Keys.F5) { e.Handled = true; _ = UiGuard.RunAsync(this, "Subscriptions.Load", LoadAsync); } };
         Load += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.InitialLoad", async () => { await LoadClassroomsAsync(); await LoadAsync(); });
     }
@@ -136,8 +149,11 @@ public sealed class SubscriptionsPage : UserControl
     {
         _grid.Rows.Clear(); foreach (var row in _rows)
         {
-            var i = _grid.Rows.Add(row.ChildName, row.PeriodStart.ToString("dd/MM/yyyy"), row.PeriodEnd.ToString("dd/MM/yyyy"),
+            var i = _grid.Rows.Add(row.RemainingAmount > 0 ? "جزئي" : string.Empty, row.RemainingAmount > 0 ? "مدفوع" : string.Empty,
+                row.ChildName, row.PeriodStart.ToString("dd/MM/yyyy"), row.PeriodEnd.ToString("dd/MM/yyyy"),
                 row.AmountDue.ToString("N2"), row.PaidAmount.ToString("N2"), row.RemainingAmount.ToString("N2"), StatusName(row.Status), row.Notes ?? "—", row.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy"), row.Id);
+            if (row.RemainingAmount <= 0)
+                _grid.Rows[i].Cells["payPartial"].ReadOnly = _grid.Rows[i].Cells["payFull"].ReadOnly = true;
             _grid.Rows[i].DefaultCellStyle.BackColor = RowHighlightPalette.For(RowHighlightPalette.FromStatus(row.Status));
             _grid.Rows[i].Tag = row.Id; if (keep == row.Id) { _grid.Rows[i].Selected = true; _grid.CurrentCell = _grid.Rows[i].Cells[0]; }
         }
@@ -206,6 +222,26 @@ public sealed class SubscriptionsPage : UserControl
             await LoadAsync();
             await CreateAndOpenReceiptAsync(result.Value, false);
         }, "تعذر تسجيل الدفعة.");
+    }
+
+    private async Task RecordQuickPaymentAsync(SubscriptionDto row, bool partial)
+    {
+        RecordPaymentDto? payment = null;
+        if (partial)
+        {
+            using var form = new PaymentEditorForm(row.RemainingAmount, _scopes);
+            if (form.ShowDialog(FindForm()) != DialogResult.OK) return;
+            payment = form.Values;
+        }
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<ISubscriptionService>();
+        var result = partial
+            ? await service.RecordPaymentAsync(row.Id, payment!)
+            : await service.MarkPaidSubscriptionAsync(row.Id);
+        if (!ResultPresenter.Present(this, partial ? "تسجيل دفعة جزئية" : "تسجيل الاشتراك كمدفوع", result)) return;
+        await LoadAsync();
+        await CreateAndOpenReceiptAsync(result.Value, false);
     }
 
     private async Task PrintAsync()

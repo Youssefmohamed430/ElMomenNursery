@@ -89,30 +89,41 @@ internal static class Program
                 Log.Information("User logged in; UserId={UserId}", userId);
 
                 var today = DateOnly.FromDateTime(DateTime.Today);
-                if (today.Day == 1)
+                var periodStart = new DateOnly(today.Year, today.Month, 1);
+                var periodEnd = new DateOnly(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month));
+                var monthlyRecordsEnsured = false;
+                try
                 {
-                    var periodStart = new DateOnly(today.Year, today.Month, 1);
-                    var periodEnd = new DateOnly(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month));
-                    try
+                    using var monthlyScope = serviceProvider.CreateScope();
+                    var payrollResult = monthlyScope.ServiceProvider.GetRequiredService<IPayRollRecordService>()
+                        .CreateMonthlyPayrollRecordsAsync(periodStart, periodEnd).GetAwaiter().GetResult();
+                    if (payrollResult.IsSuccess)
                     {
-                        using var payrollScope = serviceProvider.CreateScope();
-                        var payrollResult = payrollScope.ServiceProvider
-                            .GetRequiredService<IPayRollRecordService>()
-                            .CreateMonthlyPayrollRecordsAsync(periodStart, periodEnd)
-                            .GetAwaiter().GetResult();
+                        Log.Information("Monthly payroll records ensured; periodStart={PeriodStart}; periodEnd={PeriodEnd}; created={CreatedCount}; skipped={SkippedCount}",
+                            periodStart, periodEnd, payrollResult.Value.CreatedCount, payrollResult.Value.SkippedCount);
+                    }
+                    else
+                    {
+                        Log.Warning("Monthly payroll generation failed; periodStart={PeriodStart}; periodEnd={PeriodEnd}; error={Error}",
+                            periodStart, periodEnd, payrollResult.Error.Description);
+                    }
 
-                        if (payrollResult.IsSuccess)
-                            Log.Information("Monthly payroll records generated; periodStart={PeriodStart}; periodEnd={PeriodEnd}; created={CreatedCount}; skipped={SkippedCount}",
-                                periodStart, periodEnd, payrollResult.Value.CreatedCount, payrollResult.Value.SkippedCount);
-                        else
-                            Log.Warning("Monthly payroll generation failed; periodStart={PeriodStart}; periodEnd={PeriodEnd}; error={Error}",
-                                periodStart, periodEnd, payrollResult.Error.Description);
-                    }
-                    catch (Exception exception)
+                    var subscriptionsResult = monthlyScope.ServiceProvider.GetRequiredService<ISubscriptionService>()
+                        .CreateSubscriptionsAsyncAtTheFirstOfMonth().GetAwaiter().GetResult();
+                    if (subscriptionsResult.IsSuccess)
                     {
-                        Log.Error(exception, "Monthly payroll generation threw an exception; periodStart={PeriodStart}; periodEnd={PeriodEnd}",
-                            periodStart, periodEnd);
+                        Log.Information("Monthly subscriptions ensured; periodStart={PeriodStart}; created={CreatedCount}", periodStart, subscriptionsResult.Value.Count);
+                        monthlyRecordsEnsured = payrollResult.IsSuccess;
                     }
+                    else
+                    {
+                        Log.Warning("Monthly subscription generation failed; periodStart={PeriodStart}; error={Error}", periodStart, subscriptionsResult.Error.Description);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    Log.Error(exception, "Monthly payroll or subscription generation threw an exception; periodStart={PeriodStart}; periodEnd={PeriodEnd}",
+                        periodStart, periodEnd);
                 }
 
                 using var appScope = serviceProvider.CreateScope();
@@ -121,7 +132,7 @@ internal static class Program
                 {
                     System.Windows.Forms.Application.Run(new MainForm(session.CurrentUser, () => auth.LogoutAsync(),
                         appScope.ServiceProvider.GetRequiredService<IExcelExportService>(),
-                        serviceProvider.GetRequiredService<IServiceScopeFactory>()));
+                        serviceProvider.GetRequiredService<IServiceScopeFactory>(), monthlyRecordsEnsured));
                     if (session.IsAuthenticated)
                     {
                         try

@@ -321,4 +321,77 @@ public sealed class SubscriptionService : ISubscriptionService
         Math.Max(0, s.AmountDue - paidAfter), p.PaymentMethod, p.Reference, p.ReceivedByUser?.FullName ?? (p.ReceivedByUserId == sessions.CurrentUser?.UserId ? sessions.CurrentUser?.FullName : "—") ?? "—", p.Notes);
     public static SubscriptionStatus ComputeStatus(decimal due, decimal paid) => SubscriptionRules.ComputeStatus(due, paid);
     private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    public async Task<Result<IReadOnlyList<SubscriptionDto>>> CreateSubscriptionsAsyncAtTheFirstOfMonth(CancellationToken cancellationToken = default)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var periodStart = new DateOnly(today.Year, today.Month, 1);
+        var periodEnd = new DateOnly(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month));
+
+        var children = await unitOfWork.Repository<Child>().Query()
+            .Where(x => !x.IsDeleted && x.EnrollmentDate <= periodEnd)
+            .ToListAsync(cancellationToken);
+
+        var childIds = children.Select(x => x.Id).ToArray();
+        var existing = await unitOfWork.Repository<Subscription>().Query()
+            .IgnoreQueryFilters()
+            .Where(x => childIds.Contains(x.ChildId) && x.PeriodStart <= periodEnd && x.PeriodEnd >= periodStart)
+            .Select(x => x.ChildId).ToListAsync(cancellationToken);
+        var existingChildIds = existing.ToHashSet();
+        var previousAmounts = await unitOfWork.Repository<Subscription>().Query()
+            .Where(x => childIds.Contains(x.ChildId) && x.PeriodStart < periodStart &&
+                x.Status != SubscriptionStatus.Cancelled && x.Status != SubscriptionStatus.Waived)
+            .OrderByDescending(x => x.PeriodStart)
+            .Select(x => new { x.ChildId, x.AmountDue }).ToListAsync(cancellationToken);
+
+        var amountByChild = previousAmounts.GroupBy(x => x.ChildId).ToDictionary(x => x.Key, x => x.First().AmountDue);
+        var subscriptions = children.Where(x => !existingChildIds.Contains(x.Id)).Select(child => new Subscription
+        {
+            ChildId = child.Id, Child = null!, PeriodStart = periodStart, PeriodEnd = periodEnd,
+            AmountDue = amountByChild.GetValueOrDefault(child.Id, 450m), Status = SubscriptionStatus.Pending
+        }).ToArray();
+
+        if (subscriptions.Length == 0)
+            return Result.Success<IReadOnlyList<SubscriptionDto>>([]);
+
+        await unitOfWork.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            await unitOfWork.Repository<Subscription>().AddRangeAsync(subscriptions, cancellationToken);
+            foreach (var subscription in subscriptions)
+                await Audit("Subscription.Created", subscription.Id, "—", SubscriptionValues(subscription, 0), "إنشاء الاشتراك الشهري تلقائيًا", cancellationToken);
+            await unitOfWork.CommitTransactionAsync(cancellationToken);
+            var childrenById = children.ToDictionary(x => x.Id);
+            return Result.Success<IReadOnlyList<SubscriptionDto>>(subscriptions.Select(s => new SubscriptionDto
+            {
+                Id = s.Id, ChildId = s.ChildId, ChildName = childrenById[s.ChildId].FullName,
+                PeriodStart = s.PeriodStart, PeriodEnd = s.PeriodEnd, AmountDue = s.AmountDue,
+                Status = s.Status, Notes = s.Notes, CreatedAt = s.CreatedAt
+            }).ToArray());
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            logger.LogError(exception, "Monthly subscription generation failed; periodStart={PeriodStart}; periodEnd={PeriodEnd}", periodStart, periodEnd);
+            return PersistenceErrorMapper.FromException(exception);
+        }
+    }
+
+    public async Task<Result<PaymentReceiptDto>> MarkPaidSubscriptionAsync(Guid id, PaymentMethod method = PaymentMethod.Cash, CancellationToken cancellationToken = default)
+    {
+        var subscription = await GetSubscriptionByIdAsync(id, cancellationToken);
+        if (subscription.IsFailure) return subscription.Error;
+        if (subscription.Value.RemainingAmount <= 0) return SubscriptionErrors.OverpaymentNotAllowed;
+        return await RecordPaymentAsync(id, new RecordPaymentDto(subscription.Value.RemainingAmount, method), cancellationToken);
+    }
+
+    public Task<Result<PaymentReceiptDto>> MarkPaidSubscriptionWithSpecificAmountAsync(Guid id, decimal amount, PaymentMethod method = PaymentMethod.Cash, CancellationToken cancellationToken = default)
+    {
+        return RecordPaymentAsync(id, new RecordPaymentDto(amount, method), cancellationToken);
+    }
 }

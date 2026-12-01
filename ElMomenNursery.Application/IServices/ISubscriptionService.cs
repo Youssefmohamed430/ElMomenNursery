@@ -17,4 +17,7 @@ public interface ISubscriptionService
     Task<Result<PaymentReceiptDto>> RecordPaymentAsync(Guid subscriptionId, RecordPaymentDto dto, CancellationToken cancellationToken = default);
     Task<Result<PaymentReceiptDto>> GetReceiptAsync(Guid paymentId, CancellationToken cancellationToken = default);
     Task<Result<IReadOnlyList<PaymentReceiptDto>>> GetPaymentsForSubscriptionAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<Result<IReadOnlyList<SubscriptionDto>>> CreateSubscriptionsAsyncAtTheFirstOfMonth(CancellationToken cancellationToken = default);
+    Task<Result<PaymentReceiptDto>> MarkPaidSubscriptionAsync(Guid id, PaymentMethod method = PaymentMethod.Cash, CancellationToken cancellationToken = default);
+    Task<Result<PaymentReceiptDto>> MarkPaidSubscriptionWithSpecificAmountAsync(Guid id, decimal amount, PaymentMethod method = PaymentMethod.Cash, CancellationToken cancellationToken = default);
 }

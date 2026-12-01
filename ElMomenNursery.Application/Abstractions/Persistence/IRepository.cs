@@ -17,6 +17,7 @@ public interface IRepository<TEntity> where TEntity : class
         CancellationToken cancellationToken = default);
     Task<bool> AnyAsync(Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken = default);
     ValueTask AddAsync(TEntity entity, CancellationToken cancellationToken = default);
+    ValueTask AddRangeAsync(IEnumerable<TEntity> entities, CancellationToken cancellationToken = default);
     void Update(TEntity entity);
     void Remove(TEntity entity);
 }

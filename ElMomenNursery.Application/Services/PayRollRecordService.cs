@@ -106,8 +106,10 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
         {
             var employees = await unitOfWork.Repository<Employee>().ListAsync(cancellationToken: cancellationToken);
 
-            var records = await unitOfWork.Repository<PayrollRecord>().ListAsync(
-                x => x.PeriodStart <= endDate && x.PeriodEnd >= startDate, cancellationToken: cancellationToken);
+            var records = await unitOfWork.Repository<PayrollRecord>().Query()
+                .IgnoreQueryFilters()
+                .Where(x => x.PeriodStart <= endDate && x.PeriodEnd >= startDate)
+                .ToListAsync(cancellationToken);
 
             var existingEmployeeIds = records.Select(x => x.EmployeeId).ToHashSet();
 
@@ -119,7 +121,7 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
             {
                 var newRecord = new PayrollRecord
                 {
-                    EmployeeId = employee.Id, Employee = employee, PeriodStart = startDate, PeriodEnd = endDate,
+                    EmployeeId = employee.Id, Employee = null!, PeriodStart = startDate, PeriodEnd = endDate,
                     AgreedSalary = employee.Salary, InsuranceFunds = employee.InsuranceFunds
                 };
                 await unitOfWork.Repository<PayrollRecord>().AddAsync(newRecord, cancellationToken);

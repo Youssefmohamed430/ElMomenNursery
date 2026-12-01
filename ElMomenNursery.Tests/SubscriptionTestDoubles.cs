@@ -44,6 +44,7 @@ internal sealed class TestRepository<TEntity>(NurseryDbContext db) : IRepository
     { IQueryable<TEntity> query = Query(asNoTracking); if (predicate is not null) query = query.Where(predicate); foreach (var include in includeProperties ?? []) query = query.Include(include); return await query.ToListAsync(cancellationToken); }
     public Task<bool> AnyAsync(Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken = default) => Set.AnyAsync(predicate, cancellationToken);
     public async ValueTask AddAsync(TEntity entity, CancellationToken cancellationToken = default) => await Set.AddAsync(entity, cancellationToken);
+    public async ValueTask AddRangeAsync(IEnumerable<TEntity> entities, CancellationToken cancellationToken = default) => await Set.AddRangeAsync(entities, cancellationToken);
     public void Update(TEntity entity) => Set.Update(entity);
     public void Remove(TEntity entity) => Set.Remove(entity);
 }

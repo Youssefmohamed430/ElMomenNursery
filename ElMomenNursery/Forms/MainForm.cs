@@ -22,13 +22,18 @@ public sealed class MainForm : ResponsiveForm
     private readonly Func<Task> _logout;
     private readonly IExcelExportService _excelExportService;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly System.Windows.Forms.Timer _monthlyGenerationTimer = new() { Interval = 30_000 };
+    private DateOnly _lastEnsuredPayrollMonth;
+    private bool _monthlyGenerationRunning;
 
-    public MainForm(UserSession session, Func<Task> logout, IExcelExportService excelExportService, IServiceScopeFactory scopeFactory)
+    public MainForm(UserSession session, Func<Task> logout, IExcelExportService excelExportService, IServiceScopeFactory scopeFactory, bool monthlyRecordsEnsured = false)
     {
         _session = session;
         _logout = logout;
         _excelExportService = excelExportService;
         _scopeFactory = scopeFactory;
+        var currentDate = DateOnly.FromDateTime(DateTime.Today);
+        _lastEnsuredPayrollMonth = monthlyRecordsEnsured ? new DateOnly(currentDate.Year, currentDate.Month, 1) : DateOnly.MinValue;
         Text = "نظام إدارة حضانة المؤمن الصغير";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(800, 560);
@@ -54,6 +59,49 @@ public sealed class MainForm : ResponsiveForm
         SizeChanged += (_, _) => ApplyRootLayout(mainArea, sidebar);
 
         Navigate("الرئيسية");
+        _monthlyGenerationTimer.Tick += async (_, _) => await EnsureMonthlyRecordsAfterMonthChangeAsync();
+        _monthlyGenerationTimer.Start();
+        if (!monthlyRecordsEnsured) _ = EnsureMonthlyRecordsAfterMonthChangeAsync();
+    }
+
+    private async Task EnsureMonthlyRecordsAfterMonthChangeAsync()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var monthStart = new DateOnly(today.Year, today.Month, 1);
+        if (monthStart == _lastEnsuredPayrollMonth || _monthlyGenerationRunning) return;
+        _monthlyGenerationRunning = true;
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var periodEnd = new DateOnly(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month));
+            var payroll = await scope.ServiceProvider.GetRequiredService<IPayRollRecordService>()
+                .CreateMonthlyPayrollRecordsAsync(monthStart, periodEnd);
+            var allSucceeded = payroll.IsSuccess;
+            if (payroll.IsSuccess)
+                _log.Information("Monthly payroll records ensured after month change; periodStart={PeriodStart}; created={CreatedCount}; skipped={SkippedCount}",
+                    monthStart, payroll.Value.CreatedCount, payroll.Value.SkippedCount);
+            else
+                _log.Warning("Monthly payroll generation failed after month change; periodStart={PeriodStart}; error={Error}", monthStart, payroll.Error.Description);
+
+            var subscriptions = await scope.ServiceProvider.GetRequiredService<ISubscriptionService>()
+                .CreateSubscriptionsAsyncAtTheFirstOfMonth();
+            if (subscriptions.IsSuccess)
+                _log.Information("Monthly subscriptions ensured after month change; periodStart={PeriodStart}; created={CreatedCount}", monthStart, subscriptions.Value.Count);
+            else
+            {
+                allSucceeded = false;
+                _log.Warning("Monthly subscription generation failed after month change; periodStart={PeriodStart}; error={Error}", monthStart, subscriptions.Error.Description);
+            }
+            if (allSucceeded) _lastEnsuredPayrollMonth = monthStart;
+        }
+        catch (Exception exception)
+        {
+            _log.Error(exception, "Monthly payroll or subscription generation failed after month change; periodStart={PeriodStart}", monthStart);
+        }
+        finally
+        {
+            _monthlyGenerationRunning = false;
+        }
     }
 
     private void ApplyRootLayout(Control mainArea, Control sidebar)
@@ -682,6 +730,8 @@ public sealed class MainForm : ResponsiveForm
     {
         if (disposing)
         {
+            _monthlyGenerationTimer.Stop();
+            _monthlyGenerationTimer.Dispose();
             _logoImage?.Dispose();
         }
         base.Dispose(disposing);
