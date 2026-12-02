@@ -27,8 +27,8 @@ public sealed class SubscriptionService : ISubscriptionService
                 enrollment.StartDate <= today && (enrollment.EndDate == null || enrollment.EndDate >= today)));
         }
         if (filter.Status is not null) q = q.Where(x => x.Status == filter.Status);
-        if (filter.PeriodFrom is DateOnly from) q = q.Where(x => x.PeriodEnd >= from);
-        if (filter.PeriodTo is DateOnly to) q = q.Where(x => x.PeriodStart <= to);
+        if (filter.PeriodFrom is DateOnly from) q = q.Where(x => x.PeriodStart >= from);
+        if (filter.PeriodTo is DateOnly to) q = q.Where(x => x.PeriodEnd <= to);
         var rows = await q.ToListAsync(ct);
         var text = ArabicNameNormalizer.Normalize(filter.SearchText);
         if (text.Length > 0)

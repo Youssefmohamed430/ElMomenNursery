@@ -18,4 +18,8 @@ public class UpdateEmployeeDto
     public string? ShiftStartTime { get; set; }
     public decimal? Salary { get; set; }
     public decimal? InsuranceFunds { get; set; }
+    public bool? HasSecondShift { get; set; }
+    public string? SecondShiftStartTime { get; set; }
+    public decimal? SecondShiftSalary { get; set; }
+    public decimal? SecondShiftInsuranceFunds { get; set; }
 }

@@ -13,6 +13,7 @@ internal sealed class PayrollPage : UserControl
     private readonly IServiceScopeFactory _scopes;
     private readonly IExcelExportService _excel;
     private readonly ComboBox _employee = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
+    private readonly ComboBox _shift = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130 };
     private readonly DateTimePicker _from = new() { Format = DateTimePickerFormat.Short };
     private readonly DateTimePicker _to = new() { Format = DateTimePickerFormat.Short };
     private readonly DateTimePicker _paymentDate = new() { Format = DateTimePickerFormat.Short };
@@ -53,6 +54,8 @@ internal sealed class PayrollPage : UserControl
 
         var employeeField = AddPayrollField("field.employee", "الموظف", _employee, 260);
         employeeField.Controls.Add(_editingEmployeeName);
+        _shift.Items.AddRange(["الفترة الأولى", "الفترة الثانية"]); _shift.SelectedIndex = 0;
+        AddPayrollField("field.shift", "الفترة", _shift, 140);
         AddPayrollField("field.period-start", "بداية الفترة", _from, 170);
         AddPayrollField("field.period-end", "نهاية الفترة", _to, 170);
         AddPayrollField("field.filter-from", "عرض من تاريخ", _filterFrom, 170);
@@ -107,7 +110,7 @@ internal sealed class PayrollPage : UserControl
         _filterFrom.MouseUp += (_, _) => { if (!_isCustomizing) _ = UiGuard.RunAsync(this, "Payroll.Load", LoadAsync); };
         _filterTo.MouseUp += (_, _) => { if (!_isCustomizing) _ = UiGuard.RunAsync(this, "Payroll.Load", LoadAsync); };
 
-        _grid.Columns.Add("Employee", "الموظف"); _grid.Columns.Add("Period", "الفترة"); _grid.Columns.Add("Salary", "الراتب الشهري");
+        _grid.Columns.Add("Employee", "الموظف"); _grid.Columns.Add("Shift", "الفترة"); _grid.Columns.Add("Period", "الشهر"); _grid.Columns.Add("Salary", "الراتب الشهري");
         _grid.Columns.Add("Daily", "أجر اليوم"); _grid.Columns.Add("Absences", "أيام الغياب"); _grid.Columns.Add("LateMinutes", "دقائق التأخير"); _grid.Columns.Add("LateDeduction", "خصم التأخير"); _grid.Columns.Add("Prorated", "الراتب حسب مدة العمل"); _grid.Columns.Add("Insurance", "التأمين");
         _grid.Columns.Add("Deductions", "خصومات أخرى"); _grid.Columns.Add("Additions", "إضافات"); _grid.Columns.Add("Advance", "خصم السلف"); _grid.Columns.Add("Net", "صافي الراتب"); _grid.Columns.Add("Paid", "الحالة");
         _grid.SelectionChanged += (_, _) => SetEmployeeForSelected();
@@ -115,10 +118,14 @@ internal sealed class PayrollPage : UserControl
         {
             if (!_isCustomizing && _editingPayrollId is null && _employee.SelectedItem is EmployeeDto employee)
             {
-                _salary.Value = Math.Min(_salary.Maximum, employee.Salary);
-                _insurance.Value = Math.Min(_insurance.Maximum, employee.InsuranceFunds);
+                var second = _shift.SelectedIndex == 1;
+                _salary.Value = Math.Min(_salary.Maximum, second ? employee.SecondShiftSalary : employee.Salary);
+                _insurance.Value = Math.Min(_insurance.Maximum, second ? employee.SecondShiftInsuranceFunds : employee.InsuranceFunds);
+                if (!employee.HasSecondShift && second) _shift.SelectedIndex = 0;
+                _shift.Enabled = employee.HasSecondShift;
             }
         };
+        _shift.SelectedIndexChanged += (_, _) => { if (_employee.SelectedItem is EmployeeDto employee && _editingPayrollId is null) { var second = _shift.SelectedIndex == 1; _salary.Value = Math.Min(_salary.Maximum, second ? employee.SecondShiftSalary : employee.Salary); _insurance.Value = Math.Min(_insurance.Maximum, second ? employee.SecondShiftInsuranceFunds : employee.InsuranceFunds); } };
 
         _canvas.Controls.AddRange([customize, resetLayout, layoutStatus]);
         Controls.Add(_canvas);
@@ -182,7 +189,7 @@ internal sealed class PayrollPage : UserControl
             _layoutControls["heading.title"].Width, 34);
         _layoutControls["heading.subtitle"].SetBounds(margin, 8, _layoutControls["heading.subtitle"].Width, 26);
 
-        var fieldNames = new[] { "field.employee", "field.period-start", "field.period-end", "field.filter-from", "field.filter-to", "field.salary", "field.additions", "field.deductions", "field.insurance", "field.payment-date", "field.notes" };
+        var fieldNames = new[] { "field.employee", "field.shift", "field.period-start", "field.period-end", "field.filter-from", "field.filter-to", "field.salary", "field.additions", "field.deductions", "field.insurance", "field.payment-date", "field.notes" };
         var xRight = width - margin;
         var y = 52;
         var rowHeight = 66;
@@ -394,7 +401,7 @@ internal sealed class PayrollPage : UserControl
                 (!_filterTo.Checked || record.PeriodStart <= DateOnly.FromDateTime(_filterTo.Value))).ToArray(); _grid.Rows.Clear();
             foreach (var record in _records)
             {
-                var index = _grid.Rows.Add(record.EmployeeName, $"{record.PeriodStart:dd/MM/yyyy} - {record.PeriodEnd:dd/MM/yyyy}", record.AgreedSalary.ToString("N2"), record.DailySalary.ToString("N2"), record.AbsenceDays, record.LateMinutes, record.LateDeduction.ToString("N2"), record.ProratedSalary.ToString("N2"), record.InsuranceFunds.ToString("N2"), record.Deductions.ToString("N2"), record.Additions.ToString("N2"), record.AdvanceDeduction.ToString("N2"), record.AmountPaid.ToString("N2"), record.IsPaid ? "تم الصرف" : record.IsCalculated ? "جاهز للصرف" : "غير محسوب");
+                var index = _grid.Rows.Add(record.EmployeeName, record.ShiftNumber == 1 ? "الأولى" : "الثانية", $"{record.PeriodStart:dd/MM/yyyy} - {record.PeriodEnd:dd/MM/yyyy}", record.AgreedSalary.ToString("N2"), record.DailySalary.ToString("N2"), record.AbsenceDays, record.LateMinutes, record.LateDeduction.ToString("N2"), record.ProratedSalary.ToString("N2"), record.InsuranceFunds.ToString("N2"), record.Deductions.ToString("N2"), record.Additions.ToString("N2"), record.AdvanceDeduction.ToString("N2"), record.AmountPaid.ToString("N2"), record.IsPaid ? "تم الصرف" : record.IsCalculated ? "جاهز للصرف" : "غير محسوب");
                 _grid.Rows[index].Tag = record.Id;
             }
             _filteredTotal.Text = $"إجمالي صافي الرواتب المعروضة: {_records.Sum(x => x.AmountPaid):N2} ج.م";
@@ -406,8 +413,8 @@ internal sealed class PayrollPage : UserControl
         var start = _filterFrom.Checked ? DateOnly.FromDateTime(_filterFrom.Value) : (DateOnly?)null;
         var end = _filterTo.Checked ? DateOnly.FromDateTime(_filterTo.Value) : (DateOnly?)null;
         var description = start is null && end is null ? "كل الفترات" : $"من {start?.ToString("dd/MM/yyyy") ?? "البداية"} إلى {end?.ToString("dd/MM/yyyy") ?? "النهاية"}";
-        var headers = new[] { "الموظف", "الفترة", "الراتب الشهري", "الغياب بالأيام", "دقائق التأخير", "خصم التأخير", "الراتب حسب مدة العمل", "خصومات أخرى", "إضافات", "التأمين", "خصم السلف", "صافي الراتب", "الحالة" };
-        var rows = _records.Select(x => (IReadOnlyList<string?>)[x.EmployeeName, $"{x.PeriodStart:dd/MM/yyyy} - {x.PeriodEnd:dd/MM/yyyy}", x.AgreedSalary.ToString("N2", CultureInfo.CurrentCulture), x.AbsenceDays.ToString(CultureInfo.CurrentCulture), x.LateMinutes.ToString(CultureInfo.CurrentCulture), x.LateDeduction.ToString("N2", CultureInfo.CurrentCulture), x.ProratedSalary.ToString("N2", CultureInfo.CurrentCulture), x.Deductions.ToString("N2", CultureInfo.CurrentCulture), x.Additions.ToString("N2", CultureInfo.CurrentCulture), x.InsuranceFunds.ToString("N2", CultureInfo.CurrentCulture), x.AdvanceDeduction.ToString("N2", CultureInfo.CurrentCulture), x.AmountPaid.ToString("N2", CultureInfo.CurrentCulture), x.IsPaid ? "تم الصرف" : x.IsCalculated ? "جاهز للصرف" : "غير محسوب"]).ToList();
+        var headers = new[] { "الموظف", "الفترة", "المدة", "الراتب الشهري", "الغياب بالأيام", "دقائق التأخير", "خصم التأخير", "الراتب حسب مدة العمل", "خصومات أخرى", "إضافات", "التأمين", "خصم السلف", "صافي الراتب", "الحالة" };
+        var rows = _records.Select(x => (IReadOnlyList<string?>)[x.EmployeeName, x.ShiftNumber == 1 ? "الأولى" : "الثانية", $"{x.PeriodStart:dd/MM/yyyy} - {x.PeriodEnd:dd/MM/yyyy}", x.AgreedSalary.ToString("N2", CultureInfo.CurrentCulture), x.AbsenceDays.ToString(CultureInfo.CurrentCulture), x.LateMinutes.ToString(CultureInfo.CurrentCulture), x.LateDeduction.ToString("N2", CultureInfo.CurrentCulture), x.ProratedSalary.ToString("N2", CultureInfo.CurrentCulture), x.Deductions.ToString("N2", CultureInfo.CurrentCulture), x.Additions.ToString("N2", CultureInfo.CurrentCulture), x.InsuranceFunds.ToString("N2", CultureInfo.CurrentCulture), x.AdvanceDeduction.ToString("N2", CultureInfo.CurrentCulture), x.AmountPaid.ToString("N2", CultureInfo.CurrentCulture), x.IsPaid ? "تم الصرف" : x.IsCalculated ? "جاهز للصرف" : "غير محسوب"]).ToList();
         rows.Add(["الإجمالي", "", "", "", "", _records.Sum(x => x.LateDeduction).ToString("N2", CultureInfo.CurrentCulture), _records.Sum(x => x.ProratedSalary).ToString("N2", CultureInfo.CurrentCulture), _records.Sum(x => x.Deductions).ToString("N2", CultureInfo.CurrentCulture), _records.Sum(x => x.Additions).ToString("N2", CultureInfo.CurrentCulture), _records.Sum(x => x.InsuranceFunds).ToString("N2", CultureInfo.CurrentCulture), _records.Sum(x => x.AdvanceDeduction).ToString("N2", CultureInfo.CurrentCulture), _records.Sum(x => x.AmountPaid).ToString("N2", CultureInfo.CurrentCulture), ""]);
         using var dialog = new SaveFileDialog { Title = "تصدير رواتب Excel", Filter = "ملف Excel (*.xlsx)|*.xlsx", DefaultExt = "xlsx", AddExtension = true, FileName = $"رواتب_{DateTime.Now:yyyyMMdd_HHmm}.xlsx", OverwritePrompt = true };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -423,6 +430,7 @@ internal sealed class PayrollPage : UserControl
         if (record is null) { AppDialog.ShowInformation(this, "الرواتب", "تعذر العثور على سجل الراتب."); return; }
         if (record.IsPaid) { AppDialog.ShowInformation(this, "الرواتب", "لا يمكن تعديل راتب تم صرفه."); return; }
         _editingPayrollId = id; _grid.Enabled = false;
+        _shift.SelectedIndex = record.ShiftNumber == 2 ? 1 : 0; _shift.Enabled = false;
         _editingEmployeeName.Text = record.EmployeeName;
         _editingEmployeeName.Visible = true;
         _employee.Visible = false;
@@ -430,7 +438,8 @@ internal sealed class PayrollPage : UserControl
         _from.Value = record.PeriodStart.ToDateTime(TimeOnly.MinValue); _to.Value = record.PeriodEnd.ToDateTime(TimeOnly.MinValue);
         _salary.Value = Math.Min(_salary.Maximum, record.AgreedSalary); _additions.Value = Math.Min(_additions.Maximum, record.Additions);
         _deductions.Value = Math.Min(_deductions.Maximum, record.Deductions);
-        var employeeInsurance = _employee.Items.Cast<EmployeeDto>().FirstOrDefault(x => x.Id == record.EmployeeId)?.InsuranceFunds ?? 0m;
+        var employeeForEdit = _employee.Items.Cast<EmployeeDto>().FirstOrDefault(x => x.Id == record.EmployeeId);
+        var employeeInsurance = employeeForEdit is null ? 0m : record.ShiftNumber == 2 ? employeeForEdit.SecondShiftInsuranceFunds : employeeForEdit.InsuranceFunds;
         _insurance.Value = Math.Min(_insurance.Maximum, record.InsuranceFunds > 0 ? record.InsuranceFunds : employeeInsurance);
         _paymentDate.Value = (record.PaymentDate ?? DateOnly.FromDateTime(DateTime.Today)).ToDateTime(TimeOnly.MinValue);
         _notes.Text = record.Notes ?? string.Empty; _savePayroll.Text = "حفظ التعديل وإعادة الحساب";
@@ -441,11 +450,13 @@ internal sealed class PayrollPage : UserControl
         _editingPayrollId = null; _grid.Enabled = true; _savePayroll.Text = "إنشاء وحساب الراتب";
         _employee.Visible = true;
         _employee.Enabled = true;
+        _shift.Enabled = (_employee.SelectedItem as EmployeeDto)?.HasSecondShift == true;
         _editingEmployeeName.Visible = false;
         if (_employee.SelectedItem is EmployeeDto employee)
         {
-            _salary.Value = Math.Min(_salary.Maximum, employee.Salary);
-            _insurance.Value = Math.Min(_insurance.Maximum, employee.InsuranceFunds);
+            var secondShift = _shift.SelectedIndex == 1;
+            _salary.Value = Math.Min(_salary.Maximum, secondShift ? employee.SecondShiftSalary : employee.Salary);
+            _insurance.Value = Math.Min(_insurance.Maximum, secondShift ? employee.SecondShiftInsuranceFunds : employee.InsuranceFunds);
         }
         _additions.Value = 0; _deductions.Value = 0; _notes.Clear();
         var today = DateTime.Today; _from.Value = new DateTime(today.Year, today.Month, 1);
@@ -466,13 +477,13 @@ internal sealed class PayrollPage : UserControl
             var result = _editingPayrollId is Guid editingId
                 ? await service.UpdatePayRollRecordAsync(editingId, new UpdatePayrollRecordDto
                 {
-                    PeriodStart = periodStart, PeriodEnd = periodEnd, AgreedSalary = _salary.Value,
+                    PeriodStart = periodStart, PeriodEnd = periodEnd, ShiftNumber = _shift.SelectedIndex + 1, AgreedSalary = _salary.Value,
                     Additions = _additions.Value, Deductions = _deductions.Value, InsuranceFunds = _insurance.Value,
                     PaymentDate = DateOnly.FromDateTime(_paymentDate.Value), Notes = string.IsNullOrWhiteSpace(_notes.Text) ? null : _notes.Text.Trim()
                 })
                 : await service.CreatePayRollRecord(new CreatePayrollRecordDto
                 {
-                    EmployeeId = employee!.Id, PeriodStart = periodStart, PeriodEnd = periodEnd, AgreedSalary = _salary.Value,
+                    EmployeeId = employee!.Id, ShiftNumber = _shift.SelectedIndex + 1, PeriodStart = periodStart, PeriodEnd = periodEnd, AgreedSalary = _salary.Value,
                     Additions = _additions.Value, Deductions = _deductions.Value, InsuranceFunds = _insurance.Value,
                     PaymentDate = DateOnly.FromDateTime(_paymentDate.Value), Notes = string.IsNullOrWhiteSpace(_notes.Text) ? null : _notes.Text.Trim()
                 });
@@ -582,6 +593,7 @@ internal sealed class PayrollPage : UserControl
         var record = _records.FirstOrDefault(x => x.Id == payrollId);
         if (record is null) return;
         _employee.SelectedItem = _employee.Items.Cast<EmployeeDto>().FirstOrDefault(x => x.Id == record.EmployeeId);
+        _shift.SelectedIndex = record.ShiftNumber == 2 ? 1 : 0;
     }
     private static void AddField(Control parent, string label, Control input) { var panel = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, RightToLeft = RightToLeft.Yes, Margin = new Padding(5) }; panel.Controls.Add(new Label { Text = label, AutoSize = true }); panel.Controls.Add(input); parent.Controls.Add(panel); }
     private static Button Button(string text) => new() { Text = text, AutoSize = true, Height = 38, Margin = new Padding(5, 22, 5, 4) };

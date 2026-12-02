@@ -7,6 +7,7 @@ public sealed class PayrollRecord : ISoftDeletable
     public DateTimeOffset? DeletedAt { get; set; }
     public Guid? DeletedByUserId { get; set; }
     public Guid EmployeeId { get; set; }
+    public int ShiftNumber { get; set; } = 1;
     public DateOnly PeriodStart { get; set; }
     public DateOnly PeriodEnd { get; set; }
     public decimal AgreedSalary { get; set; }

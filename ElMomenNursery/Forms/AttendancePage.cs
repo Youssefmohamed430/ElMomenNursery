@@ -330,7 +330,7 @@ internal sealed class EmployeeAttendancePage : UserControl
     private readonly IExcelExportService _excelExportService;
     private readonly DateTimePicker _date = FilterTheme.CreateDatePicker();
     private readonly FilterSearchBox _search = new("بحث باسم الموظف أو الوظيفة");
-    private readonly DataGridView _grid = new() { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RightToLeft = RightToLeft.Yes, RowHeadersVisible = false, Columns = { new DataGridViewTextBoxColumn { HeaderText = "الموظف" }, new DataGridViewTextBoxColumn { HeaderText = "الوظيفة" }, new DataGridViewTextBoxColumn { HeaderText = "الحالة" }, new DataGridViewTextBoxColumn { HeaderText = "الحضور" }, new DataGridViewTextBoxColumn { HeaderText = "الانصراف" }, new DataGridViewTextBoxColumn { HeaderText = "طريقة التسجيل" }, new DataGridViewTextBoxColumn { HeaderText = "ملاحظات" } } };
+    private readonly DataGridView _grid = new() { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RightToLeft = RightToLeft.Yes, RowHeadersVisible = false, Columns = { new DataGridViewTextBoxColumn { HeaderText = "الموظف" }, new DataGridViewTextBoxColumn { HeaderText = "الفترة" }, new DataGridViewTextBoxColumn { HeaderText = "الوظيفة" }, new DataGridViewTextBoxColumn { HeaderText = "الحالة" }, new DataGridViewTextBoxColumn { HeaderText = "الحضور" }, new DataGridViewTextBoxColumn { HeaderText = "الانصراف" }, new DataGridViewTextBoxColumn { HeaderText = "طريقة التسجيل" }, new DataGridViewTextBoxColumn { HeaderText = "ملاحظات" } } };
     private readonly Button _present = MakeButton("حاضر الآن");
     private readonly Button _absent = MakeButton("غائب");
     private readonly Button _checkout = MakeButton("تسجيل انصراف");
@@ -414,7 +414,7 @@ internal sealed class EmployeeAttendancePage : UserControl
     {
         var query = ArabicTextNormalizer.Normalize(_search.Text);
         var rows = _rows.Where(x => query.Length == 0 || ArabicTextNormalizer.Normalize(x.EmployeeName + " " + x.JobDesignation).Contains(query, StringComparison.Ordinal)).ToArray();
-        _grid.Rows.Clear(); foreach (var row in rows) { var i = _grid.Rows.Add(row.EmployeeName, row.JobDesignation, row.Status is null ? "لم يسجل" : AttendanceLabels.Status(row.Status.Value), row.CheckInTime?.ToLocalTime().ToString("HH:mm") ?? "—", row.CheckOutTime?.ToLocalTime().ToString("HH:mm") ?? "—", row.EntryMethod is null ? "—" : AttendanceLabels.Method(row.EntryMethod.Value), row.Notes ?? ""); _grid.Rows[i].Tag = row; }
+        _grid.Rows.Clear(); foreach (var row in rows) { var i = _grid.Rows.Add(row.EmployeeName, row.ShiftNumber == 1 ? "الأولى" : "الثانية", row.JobDesignation, row.Status is null ? "لم يسجل" : AttendanceLabels.Status(row.Status.Value), row.CheckInTime?.ToLocalTime().ToString("HH:mm") ?? "—", row.CheckOutTime?.ToLocalTime().ToString("HH:mm") ?? "—", row.EntryMethod is null ? "—" : AttendanceLabels.Method(row.EntryMethod.Value), row.Notes ?? ""); _grid.Rows[i].Tag = row; }
         _summary.Text = $"الإجمالي: {rows.Length}  |  حاضر: {rows.Count(x => x.Status == AttendanceStatus.Present)}  |  غائب: {rows.Count(x => x.Status == AttendanceStatus.Absent)}  |  متأخر: {rows.Count(x => x.Status == AttendanceStatus.Late)}  |  بعذر: {rows.Count(x => x.Status == AttendanceStatus.Excused)}  |  لم يسجل: {rows.Count(x => !x.IsMarked)}";
         UpdateActions();
     }
@@ -431,7 +431,7 @@ internal sealed class EmployeeAttendancePage : UserControl
         {
             await using var scope = _scopes.CreateAsyncScope();
             var service = scope.ServiceProvider.GetRequiredService<IEmployeeAttendanceService>();
-            var result = await service.MarkManualAttendanceAsync(new CreateEmployeeAttendanceDto { EmployeeId = row.EmployeeId, AttendanceDate = row.AttendanceDate, Status = status, CheckInTime = status is AttendanceStatus.Present or AttendanceStatus.Late ? DateTimeOffset.Now : null });
+            var result = await service.MarkManualAttendanceAsync(new CreateEmployeeAttendanceDto { EmployeeId = row.EmployeeId, ShiftNumber = row.ShiftNumber, AttendanceDate = row.AttendanceDate, Status = status, CheckInTime = status is AttendanceStatus.Present or AttendanceStatus.Late ? DateTimeOffset.Now : null });
             if (result.IsFailure) { AppDialog.ShowInformation((IWin32Window?)FindForm() ?? this, "حضور الموظفين", result.Error.Description); return; }
             await LoadAsync();
         }, "تعذر تسجيل الحضور.");
@@ -449,7 +449,7 @@ internal sealed class EmployeeAttendancePage : UserControl
         {
             await using var scope = _scopes.CreateAsyncScope();
             var service = scope.ServiceProvider.GetRequiredService<IEmployeeAttendanceService>();
-            var result = await service.RecordCheckOutAsync(row.EmployeeId, row.AttendanceDate, DateTimeOffset.Now);
+            var result = await service.RecordCheckOutAsync(row.EmployeeId, row.AttendanceDate, DateTimeOffset.Now, shiftNumber: row.ShiftNumber);
             if (result.IsFailure) { AppDialog.ShowInformation((IWin32Window?)FindForm() ?? this, "حضور الموظفين", result.Error.Description); return; }
             await LoadAsync();
         }, "تعذر تسجيل الانصراف.");
@@ -465,7 +465,7 @@ internal sealed class EmployeeAttendancePage : UserControl
                 var service = scope.ServiceProvider.GetRequiredService<IEmployeeAttendanceService>();
                 var result = row.AttendanceId is Guid attendanceId
                     ? await service.UpdateEmployeeAttendanceAsync(attendanceId, new UpdateEmployeeAttendanceDto { Status = values.Status, CheckInTime = values.CheckIn, CheckOutTime = values.CheckOut, Notes = values.Notes, Reason = values.Reason })
-                    : await service.MarkManualAttendanceAsync(new CreateEmployeeAttendanceDto { EmployeeId = row.EmployeeId, AttendanceDate = row.AttendanceDate, Status = values.Status, CheckInTime = values.CheckIn, CheckOutTime = values.CheckOut, Notes = values.Notes });
+                    : await service.MarkManualAttendanceAsync(new CreateEmployeeAttendanceDto { EmployeeId = row.EmployeeId, ShiftNumber = row.ShiftNumber, AttendanceDate = row.AttendanceDate, Status = values.Status, CheckInTime = values.CheckIn, CheckOutTime = values.CheckOut, Notes = values.Notes });
                 return result.IsFailure ? result.Error : null;
             });
         if (editor.ShowDialog(FindForm()) == DialogResult.OK && !IsDisposed) await LoadAsync();

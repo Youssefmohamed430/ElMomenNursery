@@ -28,6 +28,11 @@ public sealed class EmployeeEditorForm : ResponsiveForm
     private readonly ComboBox _shiftStartTime = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, RightToLeft = RightToLeft.Yes };
     private readonly TextBox _salary = CreateTextBox(30);
     private readonly TextBox _insuranceFunds = CreateTextBox(30);
+    private readonly CheckBox _hasSecondShift = new() { Text = "يعمل فترتين", AutoSize = true, RightToLeft = RightToLeft.Yes };
+    private readonly ComboBox _secondShiftStartTime = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, RightToLeft = RightToLeft.Yes };
+    private readonly TextBox _secondShiftSalary = CreateTextBox(30);
+    private readonly TextBox _secondShiftInsurance = CreateTextBox(30);
+    private readonly Control _secondShiftSection;
     private readonly CheckBox _hasExperience = new() { Text = "لديه خبرة", AutoSize = true, RightToLeft = RightToLeft.Yes };
     private readonly Button _saveButton = CreateButton("حفظ", primary: true);
 
@@ -71,7 +76,14 @@ public sealed class EmployeeEditorForm : ResponsiveForm
             AddPair(table, "المسمى الوظيفي *", _jobDesignation, "موعد بداية الدوام *", _shiftStartTime);
             AddPair(table, "تاريخ التعيين *", _hireDate, "الراتب", _salary);
             AddPair(table, "مبلغ التأمين", _insuranceFunds, "الخبرة", _hasExperience);
+            AddPair(table, "", _hasSecondShift, "", new Label());
         }));
+        _secondShiftSection = CreateSection("بيانات الفترة الثانية", table =>
+        {
+            AddPair(table, "موعد البداية", _secondShiftStartTime, "الراتب الشهري", _secondShiftSalary);
+            AddPair(table, "مبلغ التأمين", _secondShiftInsurance, "", new Label());
+        });
+        sections.Controls.Add(_secondShiftSection);
         content.Controls.Add(sections);
 
         var footer = new FlowLayoutPanel
@@ -97,6 +109,8 @@ public sealed class EmployeeEditorForm : ResponsiveForm
         CancelButton = cancelButton;
 
         if (employee is not null) Populate(employee);
+        _hasSecondShift.CheckedChanged += (_, _) => ToggleSecondShiftFields();
+        ToggleSecondShiftFields();
         Shown += async (_, _) => { await LookupOptions.LoadAsync(_scopes, _jobDesignation, "JobDesignation", ["معلمة", "مساعدة معلمة", "مشرفة", "محاسب", "إدارية", "عامل خدمات"]); await LoadShiftStartTimesAsync(); };
     }
 
@@ -115,6 +129,9 @@ public sealed class EmployeeEditorForm : ResponsiveForm
         SelectShift(employee.ShiftStartTime);
         _salary.Text = employee.Salary.ToString("0.00", CultureInfo.CurrentCulture);
         _insuranceFunds.Text = employee.InsuranceFunds.ToString("0.00", CultureInfo.CurrentCulture);
+        _hasSecondShift.Checked = employee.HasSecondShift;
+        _secondShiftSalary.Text = employee.SecondShiftSalary.ToString("0.00", CultureInfo.CurrentCulture);
+        _secondShiftInsurance.Text = employee.SecondShiftInsuranceFunds.ToString("0.00", CultureInfo.CurrentCulture);
         _hasExperience.Checked = employee.HasExperience;
     }
 
@@ -132,12 +149,40 @@ public sealed class EmployeeEditorForm : ResponsiveForm
         _shiftStartTime.Items.Clear();
         foreach (var value in values)
             if (TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
-                _shiftStartTime.Items.Add(new ShiftTimeChoice(value, $"{time:hh\\:mm} {(time.Hour < 12 ? "صباحًا" : "مساءً")}"));
+            {
+                var choice = new ShiftTimeChoice(value, $"{time:hh\\:mm} {(time.Hour < 12 ? "صباحًا" : "مساءً")}");
+                _shiftStartTime.Items.Add(choice);
+                _secondShiftStartTime.Items.Add(choice);
+            }
         if (_employee is not null && !_shiftStartTime.Items.Cast<ShiftTimeChoice>().Any(x => x.Value == _employee.ShiftStartTime)
             && TimeOnly.TryParseExact(_employee.ShiftStartTime, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var current))
             _shiftStartTime.Items.Add(new ShiftTimeChoice(_employee.ShiftStartTime, $"{current:hh\\:mm} (الموعد الحالي)"));
         if (_shiftStartTime.Items.Count == 0) _shiftStartTime.Items.Add(new ShiftTimeChoice("07:30", "07:30 صباحًا"));
+        if (_secondShiftStartTime.Items.Count == 0) _secondShiftStartTime.Items.Add(new ShiftTimeChoice("12:00", "12:00 مساءً"));
         if (_employee is not null) SelectShift(_employee.ShiftStartTime); else _shiftStartTime.SelectedIndex = 0;
+        SelectSecondShift(_employee?.SecondShiftStartTime ?? "12:00");
+    }
+
+    private void SelectSecondShift(string value)
+    {
+        var match = _secondShiftStartTime.Items.Cast<object>().OfType<ShiftTimeChoice>().FirstOrDefault(x => x.Value == value);
+        if (match is not null) _secondShiftStartTime.SelectedItem = match;
+        else if (_secondShiftStartTime.Items.Count > 0) _secondShiftStartTime.SelectedIndex = 0;
+    }
+
+    private void ToggleSecondShiftFields()
+    {
+        _secondShiftSection.Visible = _hasSecondShift.Checked;
+    }
+
+    private bool ReadSecondShiftAmounts(out decimal salary, out decimal insurance)
+    {
+        salary = insurance = 0;
+        if (!_hasSecondShift.Checked) return true;
+        if (!decimal.TryParse(NormalizeNumericInput(_secondShiftSalary.Text), NumberStyles.Number, CultureInfo.CurrentCulture, out salary) || salary < 0 ||
+            !decimal.TryParse(NormalizeNumericInput(_secondShiftInsurance.Text), NumberStyles.Number, CultureInfo.CurrentCulture, out insurance) || insurance < 0)
+        { ShowError("أدخل راتب وتأمين الفترة الثانية بشكل صحيح."); return false; }
+        return true;
     }
 
     private void SelectShift(string value)
@@ -184,6 +229,7 @@ public sealed class EmployeeEditorForm : ResponsiveForm
             }
             graduationYear = year;
         }
+        if (!ReadSecondShiftAmounts(out var secondSalary, out var secondInsurance)) return;
 
         _saveButton.Enabled = false;
         try
@@ -208,7 +254,11 @@ public sealed class EmployeeEditorForm : ResponsiveForm
                     HireDate = DateOnly.FromDateTime(_hireDate.Value),
                     ShiftStartTime = (_shiftStartTime.SelectedItem as ShiftTimeChoice)?.Value ?? "07:30",
                     Salary = salary,
-                    InsuranceFunds = insuranceFunds
+                    InsuranceFunds = insuranceFunds,
+                    HasSecondShift = _hasSecondShift.Checked,
+                    SecondShiftStartTime = (_secondShiftStartTime.SelectedItem as ShiftTimeChoice)?.Value ?? "12:00",
+                    SecondShiftSalary = secondSalary,
+                    SecondShiftInsuranceFunds = secondInsurance
                 });
                 if (!ResultPresenter.Present(this, "الموظفون", result)) return;
             }
@@ -229,7 +279,11 @@ public sealed class EmployeeEditorForm : ResponsiveForm
                     HireDate = DateOnly.FromDateTime(_hireDate.Value),
                     ShiftStartTime = (_shiftStartTime.SelectedItem as ShiftTimeChoice)?.Value ?? "07:30",
                     Salary = salary,
-                    InsuranceFunds = insuranceFunds
+                    InsuranceFunds = insuranceFunds,
+                    HasSecondShift = _hasSecondShift.Checked,
+                    SecondShiftStartTime = (_secondShiftStartTime.SelectedItem as ShiftTimeChoice)?.Value ?? "12:00",
+                    SecondShiftSalary = secondSalary,
+                    SecondShiftInsuranceFunds = secondInsurance
                 });
                 if (!ResultPresenter.Present(this, "الموظفون", result)) return;
             }

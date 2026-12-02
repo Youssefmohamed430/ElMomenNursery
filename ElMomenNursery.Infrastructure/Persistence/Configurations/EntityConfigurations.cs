@@ -55,6 +55,9 @@ internal sealed class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
         b.Property(x => x.ShiftStartTime).HasMaxLength(5).HasDefaultValue("07:30").IsRequired();
         b.Property(x => x.Salary).HasPrecision(18, 2);
         b.Property(x => x.InsuranceFunds).HasPrecision(18, 2);
+        b.Property(x => x.SecondShiftStartTime).HasMaxLength(5).HasDefaultValue("12:00").IsRequired();
+        b.Property(x => x.SecondShiftSalary).HasPrecision(18, 2);
+        b.Property(x => x.SecondShiftInsuranceFunds).HasPrecision(18, 2);
         b.HasIndex(x => x.NationalIdNumber).IsUnique().HasFilter("\"IsDeleted\" = 0").HasDatabaseName("UX_Employees_NationalIdNumber");
         b.HasIndex(x => x.FullName).HasDatabaseName("IX_Employees_FullName");
         b.HasMany(x => x.TeachingAssignments).WithOne(x => x.Employee).HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
@@ -294,7 +297,8 @@ internal sealed class EmployeeAttendanceConfiguration : IEntityTypeConfiguration
         b.HasKey(x => x.Id);
         b.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         b.Property(x => x.EntryMethod).HasConversion<string>().HasMaxLength(32).IsRequired();
-        b.HasIndex(x => new { x.EmployeeId, x.AttendanceDate }).IsUnique().HasFilter("\"IsDeleted\" = 0").HasDatabaseName("UX_EmployeeAttendances_Employee_Date");
+        b.Property(x => x.ShiftNumber).HasDefaultValue(1).IsRequired();
+        b.HasIndex(x => new { x.EmployeeId, x.AttendanceDate, x.ShiftNumber }).IsUnique().HasFilter("\"IsDeleted\" = 0").HasDatabaseName("UX_EmployeeAttendances_Employee_Date_Shift");
         b.HasOne(x => x.Employee).WithMany(x => x.Attendances).HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne(x => x.RecordedByUser).WithMany().HasForeignKey(x => x.RecordedByUserId).IsRequired(false).OnDelete(DeleteBehavior.SetNull);
     }
@@ -375,6 +379,7 @@ internal sealed class PayrollRecordConfiguration : IEntityTypeConfiguration<Payr
         });
         b.HasKey(x => x.Id);
         b.Property(x => x.AgreedSalary).HasPrecision(18, 2);
+        b.Property(x => x.ShiftNumber).HasDefaultValue(1).IsRequired();
         b.Property(x => x.Additions).HasPrecision(18, 2);
         b.Property(x => x.Deductions).HasPrecision(18, 2);
         b.Property(x => x.AmountPaid).HasPrecision(18, 2);

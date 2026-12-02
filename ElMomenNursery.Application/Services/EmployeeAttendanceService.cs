@@ -15,20 +15,13 @@ public sealed class EmployeeAttendanceService(IUnitOfWork unitOfWork, ILogger<Em
         var attendances = await unitOfWork.Repository<EmployeeAttendance>().ListAsync(
             attendance => attendance.AttendanceDate == date,
             cancellationToken: cancellationToken);
-        var byEmployee = attendances.ToDictionary(attendance => attendance.EmployeeId);
-
-        return Result.Success<IReadOnlyList<EmployeeDailyAttendanceDto>>(employees
-            .OrderBy(employee => employee.FullName)
-            .Select(employee => byEmployee.TryGetValue(employee.Id, out var attendance)
-                ? ToDailyDto(employee, attendance)
-                : new EmployeeDailyAttendanceDto
-                {
-                    EmployeeId = employee.Id,
-                    EmployeeName = employee.FullName,
-                    JobDesignation = employee.JobDesignation,
-                    AttendanceDate = date
-                })
-            .ToList());
+        var byShift = attendances.ToDictionary(a => (a.EmployeeId, a.ShiftNumber));
+        var daily = employees.OrderBy(x => x.FullName).SelectMany(employee =>
+            Enumerable.Range(1, employee.HasSecondShift ? 2 : 1).Select(shift =>
+                byShift.TryGetValue((employee.Id, shift), out var attendance) ? ToDailyDto(employee, attendance) :
+                new EmployeeDailyAttendanceDto { EmployeeId = employee.Id, EmployeeName = employee.FullName,
+                    JobDesignation = employee.JobDesignation, AttendanceDate = date, ShiftNumber = shift }));
+        return Result.Success<IReadOnlyList<EmployeeDailyAttendanceDto>>(daily.ToList());
     }
 
     public async Task<Result<IReadOnlyList<EmployeeAttendanceDto>>> GetEmployeeAttendanceByRangeAsync(
@@ -80,11 +73,12 @@ public sealed class EmployeeAttendanceService(IUnitOfWork unitOfWork, ILogger<Em
             cancellationToken: cancellationToken);
         if (employee is null)
             return AttendanceErrors.PersonNotFound;
+        if (dto.ShiftNumber is < 1 or > 2 || dto.ShiftNumber == 2 && !employee.HasSecondShift) return AttendanceErrors.InvalidStatus;
         if (employee.HireDate > dto.AttendanceDate)
             return AttendanceErrors.PersonNotFound;
 
         var alreadyMarked = await unitOfWork.Repository<EmployeeAttendance>().AnyAsync(
-            attendance => attendance.EmployeeId == dto.EmployeeId && attendance.AttendanceDate == dto.AttendanceDate,
+            attendance => attendance.EmployeeId == dto.EmployeeId && attendance.AttendanceDate == dto.AttendanceDate && attendance.ShiftNumber == dto.ShiftNumber,
             cancellationToken);
         if (alreadyMarked)
         {
@@ -97,6 +91,7 @@ public sealed class EmployeeAttendanceService(IUnitOfWork unitOfWork, ILogger<Em
             EmployeeId = employee.Id,
             Employee = employee,
             AttendanceDate = dto.AttendanceDate,
+            ShiftNumber = dto.ShiftNumber,
             Status = dto.Status,
             CheckInTime = dto.CheckInTime,
             CheckOutTime = dto.CheckOutTime,
@@ -152,7 +147,7 @@ public sealed class EmployeeAttendanceService(IUnitOfWork unitOfWork, ILogger<Em
         var duplicateDate = await unitOfWork.Repository<EmployeeAttendance>().AnyAsync(
             item => item.Id != id &&
                     item.EmployeeId == attendance.EmployeeId &&
-                    item.AttendanceDate == attendance.AttendanceDate,
+                    item.AttendanceDate == attendance.AttendanceDate && item.ShiftNumber == attendance.ShiftNumber,
             cancellationToken);
         if (duplicateDate)
         {
@@ -191,7 +186,7 @@ public sealed class EmployeeAttendanceService(IUnitOfWork unitOfWork, ILogger<Em
         return Result.Success(ToDto(attendance), "تم تصحيح سجل الحضور.");
     }
 
-    public async Task<Result<EmployeeAttendanceDto>> RecordCheckOutAsync(Guid employeeId, DateOnly date, DateTimeOffset checkOutTime, CancellationToken cancellationToken = default)
+    public async Task<Result<EmployeeAttendanceDto>> RecordCheckOutAsync(Guid employeeId, DateOnly date, DateTimeOffset checkOutTime, CancellationToken cancellationToken = default, int shiftNumber = 1)
     {
         var permissionError = PermissionGuard.Check(permissions, "EmployeeAttendance.Record", AttendanceErrors.PermissionDenied);
         if (permissionError is not null) return permissionError;
@@ -199,7 +194,7 @@ public sealed class EmployeeAttendanceService(IUnitOfWork unitOfWork, ILogger<Em
         if (date == default || date > DateOnly.FromDateTime(DateTime.Today)) return AttendanceErrors.InvalidDate;
 
         var attendance = await unitOfWork.Repository<EmployeeAttendance>().FirstOrDefaultAsync(
-            x => x.EmployeeId == employeeId && x.AttendanceDate == date, asNoTracking: false, cancellationToken: cancellationToken);
+            x => x.EmployeeId == employeeId && x.AttendanceDate == date && x.ShiftNumber == shiftNumber, asNoTracking: false, cancellationToken: cancellationToken);
 
         if (attendance is null || !attendance.CheckInTime.HasValue || attendance.CheckOutTime.HasValue)
             return AttendanceErrors.CheckOutUnavailable;
@@ -231,6 +226,7 @@ public sealed class EmployeeAttendanceService(IUnitOfWork unitOfWork, ILogger<Em
     private static EmployeeDailyAttendanceDto ToDailyDto(Employee employee, EmployeeAttendance attendance) => new()
     {
         EmployeeId = employee.Id,
+        ShiftNumber = attendance.ShiftNumber,
         EmployeeName = employee.FullName,
         JobDesignation = employee.JobDesignation,
         AttendanceId = attendance.Id,
@@ -247,6 +243,7 @@ public sealed class EmployeeAttendanceService(IUnitOfWork unitOfWork, ILogger<Em
     {
         Id = attendance.Id,
         EmployeeId = attendance.EmployeeId,
+        ShiftNumber = attendance.ShiftNumber,
         EmployeeName = attendance.Employee?.FullName ?? string.Empty,
         AttendanceDate = attendance.AttendanceDate,
         CheckInTime = attendance.CheckInTime,

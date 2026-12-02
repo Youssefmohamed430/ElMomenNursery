@@ -5,6 +5,7 @@ namespace ElMomenNursery.Application.DTOs
     public class CreatePayrollRecordDto
     {
         public Guid EmployeeId { get; set; }
+        public int ShiftNumber { get; set; } = 1;
         public DateOnly PeriodStart { get; set; }
         public DateOnly PeriodEnd { get; set; }
         public decimal AgreedSalary { get; set; }

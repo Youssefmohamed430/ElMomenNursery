@@ -19,5 +19,5 @@ public interface IEmployeeAttendanceService
         Guid id,
         UpdateEmployeeAttendanceDto employeeAttendanceDto,
         CancellationToken cancellationToken = default);
-    Task<Result<EmployeeAttendanceDto>> RecordCheckOutAsync(Guid employeeId, DateOnly date, DateTimeOffset checkOutTime, CancellationToken cancellationToken = default);
+    Task<Result<EmployeeAttendanceDto>> RecordCheckOutAsync(Guid employeeId, DateOnly date, DateTimeOffset checkOutTime, CancellationToken cancellationToken = default, int shiftNumber = 1);
 }

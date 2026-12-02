@@ -5,6 +5,7 @@ namespace ElMomenNursery.Application.DTOs;
 public sealed class EmployeeDailyAttendanceDto
 {
     public Guid EmployeeId { get; init; }
+    public int ShiftNumber { get; init; } = 1;
     public required string EmployeeName { get; init; }
     public required string JobDesignation { get; init; }
     public Guid? AttendanceId { get; init; }

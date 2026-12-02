@@ -6,6 +6,7 @@ public class EmployeeAttendanceDto
 {
     public Guid Id { get; set; }
     public Guid EmployeeId { get; set; }
+    public int ShiftNumber { get; set; } = 1;
     public string EmployeeName { get; set; } = string.Empty;
     public DateOnly AttendanceDate { get; set; }
     public DateTimeOffset? CheckInTime { get; set; }

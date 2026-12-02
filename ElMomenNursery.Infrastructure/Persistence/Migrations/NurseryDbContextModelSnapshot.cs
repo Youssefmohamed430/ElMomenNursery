@@ -530,6 +530,9 @@ namespace ElMomenNursery.Infrastructure.Persistence.Migrations
                     b.Property<bool>("HasExperience")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("HasSecondShift")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("HireDate")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -564,6 +567,21 @@ namespace ElMomenNursery.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("Salary")
                         .HasPrecision(18, 2)
                         .HasColumnType("TEXT");
+
+                    b.Property<decimal>("SecondShiftInsuranceFunds")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("SecondShiftSalary")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SecondShiftStartTime")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(5)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("12:00");
 
                     b.Property<string>("ShiftStartTime")
                         .IsRequired()
@@ -709,6 +727,11 @@ namespace ElMomenNursery.Infrastructure.Persistence.Migrations
                     b.Property<string>("RecordedByUserId")
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("ShiftNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1);
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -721,9 +744,9 @@ namespace ElMomenNursery.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("RecordedByUserId");
 
-                    b.HasIndex("EmployeeId", "AttendanceDate")
+                    b.HasIndex("EmployeeId", "AttendanceDate", "ShiftNumber")
                         .IsUnique()
-                        .HasDatabaseName("UX_EmployeeAttendances_Employee_Date")
+                        .HasDatabaseName("UX_EmployeeAttendances_Employee_Date_Shift")
                         .HasFilter("\"IsDeleted\" = 0");
 
                     b.ToTable("EmployeeAttendances", (string)null);
@@ -1334,6 +1357,11 @@ namespace ElMomenNursery.Infrastructure.Persistence.Migrations
 
                     b.Property<decimal>("ProratedSalary")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("ShiftNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1);
 
                     b.Property<long?>("UpdatedAt")
                         .HasColumnType("INTEGER");

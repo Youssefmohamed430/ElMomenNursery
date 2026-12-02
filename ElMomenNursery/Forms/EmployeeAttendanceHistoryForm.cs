@@ -132,7 +132,7 @@ internal sealed class EmployeeAttendanceHistoryForm : ResponsiveForm
     {
         _grid.Rows.Clear();
         foreach (var record in records.OrderBy(x => x.AttendanceDate))
-            _grid.Rows.Add(employeeName, record.AttendanceDate.ToString("dd/MM/yyyy"), AttendanceLabels.Status(record.Status),
+            _grid.Rows.Add(employeeName, record.ShiftNumber == 1 ? "الأولى" : "الثانية", record.AttendanceDate.ToString("dd/MM/yyyy"), AttendanceLabels.Status(record.Status),
                 Time(record.CheckInTime), Time(record.CheckOutTime), AttendanceLabels.Method(record.EntryMethod), record.Notes ?? string.Empty);
         var present = records.Count(x => x.Status is AttendanceStatus.Present or AttendanceStatus.Late);
         var absent = records.Count(x => x.Status is AttendanceStatus.Absent or AttendanceStatus.Excused);
@@ -162,6 +162,7 @@ internal sealed class EmployeeAttendanceHistoryForm : ResponsiveForm
         Columns =
         {
             new DataGridViewTextBoxColumn { HeaderText = "الموظف" },
+            new DataGridViewTextBoxColumn { HeaderText = "الفترة" },
             new DataGridViewTextBoxColumn { HeaderText = "التاريخ" },
             new DataGridViewTextBoxColumn { HeaderText = "الحالة" },
             new DataGridViewTextBoxColumn { HeaderText = "وقت الحضور" },

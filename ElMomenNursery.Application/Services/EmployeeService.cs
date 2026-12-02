@@ -11,9 +11,10 @@ public sealed class EmployeeService(IUnitOfWork unitOfWork, ILogger<EmployeeServ
         if (employee is null || HasMissingRequiredField(employee.FullName, employee.NationalIdNumber, employee.Address, employee.Phone, employee.JobDesignation))
             return EmployeeErrors.InvalidData;
 
-        if (employee.Salary < 0 || employee.InsuranceFunds < 0) return EmployeeErrors.InvalidSalary;
+        if (employee.Salary < 0 || employee.InsuranceFunds < 0 || employee.SecondShiftSalary < 0 || employee.SecondShiftInsuranceFunds < 0) return EmployeeErrors.InvalidSalary;
 
         if (!ValidShiftStartTime(employee.ShiftStartTime)) return EmployeeErrors.InvalidData;
+        if (employee.HasSecondShift && !ValidShiftStartTime(employee.SecondShiftStartTime)) return EmployeeErrors.InvalidData;
 
         if (!ValidNationalId(employee.NationalIdNumber)) return EmployeeErrors.InvalidNationalId;
 
@@ -130,8 +131,9 @@ public sealed class EmployeeService(IUnitOfWork unitOfWork, ILogger<EmployeeServ
 
         if (new[] { employee.FullName, employee.NationalIdNumber, employee.Address, employee.Phone, employee.JobDesignation }
             .Any(value => value is not null && string.IsNullOrWhiteSpace(value))) return EmployeeErrors.InvalidData;
-        if (employee.Salary < 0 || employee.InsuranceFunds < 0) return EmployeeErrors.InvalidSalary;
+        if (employee.Salary < 0 || employee.InsuranceFunds < 0 || employee.SecondShiftSalary < 0 || employee.SecondShiftInsuranceFunds < 0) return EmployeeErrors.InvalidSalary;
         if (employee.ShiftStartTime is not null && !ValidShiftStartTime(employee.ShiftStartTime)) return EmployeeErrors.InvalidData;
+        if (employee.HasSecondShift == true && employee.SecondShiftStartTime is not null && !ValidShiftStartTime(employee.SecondShiftStartTime)) return EmployeeErrors.InvalidData;
         if (employee.NationalIdNumber is not null && !ValidNationalId(employee.NationalIdNumber)) return EmployeeErrors.InvalidNationalId;
         if (employee.Phone is not null && !PhoneNumberValidator.IsValidEgyptianMobile(employee.Phone)) return EmployeeErrors.InvalidPhone;
         if (!string.IsNullOrWhiteSpace(employee.AlternatePhone) && !PhoneNumberValidator.IsValidEgyptianMobile(employee.AlternatePhone)) return EmployeeErrors.InvalidPhone;

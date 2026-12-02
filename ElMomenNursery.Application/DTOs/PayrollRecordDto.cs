@@ -6,6 +6,7 @@ public class PayrollRecordDto
 {
     public Guid Id { get; init; }
     public Guid EmployeeId { get; set; }
+    public int ShiftNumber { get; set; } = 1;
     public string EmployeeName { get; set; } = string.Empty;
     public DateOnly PeriodStart { get; set; }
     public DateOnly PeriodEnd { get; set; }

@@ -21,6 +21,10 @@ public sealed class Employee : ISoftDeletable
     public string ShiftStartTime { get; set; } = "07:30";
     public decimal Salary { get; set; }
     public decimal InsuranceFunds { get; set; }
+    public bool HasSecondShift { get; set; }
+    public string SecondShiftStartTime { get; set; } = "12:00";
+    public decimal SecondShiftSalary { get; set; }
+    public decimal SecondShiftInsuranceFunds { get; set; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? UpdatedAt { get; set; }
     public UserAccount? UserAccount { get; set; }

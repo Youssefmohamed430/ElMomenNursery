@@ -8,6 +8,7 @@ public sealed class EmployeeAttendance : ISoftDeletable
     public DateTimeOffset? DeletedAt { get; set; }
     public Guid? DeletedByUserId { get; set; }
     public Guid EmployeeId { get; set; }
+    public int ShiftNumber { get; set; } = 1;
     public DateOnly AttendanceDate { get; set; }
     public DateTimeOffset? CheckInTime { get; set; }
     public DateTimeOffset? CheckOutTime { get; set; }

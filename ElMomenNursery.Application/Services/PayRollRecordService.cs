@@ -22,11 +22,11 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
             var activeStart = record.Employee.HireDate > record.PeriodStart ? record.Employee.HireDate : record.PeriodStart;
             var activeEnd = EmploymentEnd(record.Employee) is DateOnly ended && ended < record.PeriodEnd ? ended : record.PeriodEnd;
             var attendanceRows = await unitOfWork.Repository<EmployeeAttendance>().ListAsync(x =>
-                x.EmployeeId == record.EmployeeId && x.AttendanceDate >= activeStart && x.AttendanceDate <= activeEnd);
+                x.EmployeeId == record.EmployeeId && x.ShiftNumber == record.ShiftNumber && x.AttendanceDate >= activeStart && x.AttendanceDate <= activeEnd);
             if (attendanceRows.Count == 0)
                 logger.LogWarning("Payroll calculated without attendance records; payrollRecordId={PayrollRecordId}; employeeId={EmployeeId}; periodStart={PeriodStart}; periodEnd={PeriodEnd}",
                     record.Id, record.EmployeeId, record.PeriodStart, record.PeriodEnd);
-            var summary = CalculateAttendanceAndProration(record.Employee, record.PeriodStart, record.PeriodEnd, attendanceRows, paidDaysPerMonth);
+            var summary = CalculateAttendanceAndProration(record.Employee, record.ShiftNumber, record.PeriodStart, record.PeriodEnd, attendanceRows, paidDaysPerMonth);
             var absenceDays = summary.AbsenceDays;
             record.LateMinutes = summary.LateMinutes; record.LateDeduction = summary.LateDeduction; record.ProratedSalary = summary.ProratedSalary;
             var dailySalary = record.AgreedSalary / paidDaysPerMonth;
@@ -67,11 +67,13 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
         if (dto is null || dto.EmployeeId == Guid.Empty || dto.PeriodStart == default || dto.PeriodEnd < dto.PeriodStart ||
             dto.AgreedSalary < 0 || (dto.Additions ?? 0) < 0 || (dto.Deductions ?? 0) < 0 || dto.InsuranceFunds < 0 || dto.IsPaid)
             return PayrollRecordErrors.InvalidData;
-        if (!await unitOfWork.Repository<Employee>().AnyAsync(x => x.Id == dto.EmployeeId)) return EmployeeErrors.NotFound;
+        var employee = await unitOfWork.Repository<Employee>().FirstOrDefaultAsync(x => x.Id == dto.EmployeeId);
+        if (employee is null) return EmployeeErrors.NotFound;
+        if (dto.ShiftNumber is < 1 or > 2 || dto.ShiftNumber == 2 && !employee.HasSecondShift) return PayrollRecordErrors.InvalidData;
         var duplicate = await unitOfWork.Repository<PayrollRecord>().AnyAsync(x => x.EmployeeId == dto.EmployeeId &&
-            x.PeriodStart <= dto.PeriodEnd && x.PeriodEnd >= dto.PeriodStart);
+            x.ShiftNumber == dto.ShiftNumber && x.PeriodStart <= dto.PeriodEnd && x.PeriodEnd >= dto.PeriodStart);
         if (duplicate) return PayrollRecordErrors.InvalidData;
-        var record = new PayrollRecord { EmployeeId = dto.EmployeeId, Employee = null!, PeriodStart = dto.PeriodStart,
+        var record = new PayrollRecord { EmployeeId = dto.EmployeeId, Employee = employee, ShiftNumber = dto.ShiftNumber, PeriodStart = dto.PeriodStart,
             PeriodEnd = dto.PeriodEnd, AgreedSalary = dto.AgreedSalary, Additions = dto.Additions ?? 0,
             Deductions = dto.Deductions ?? 0, InsuranceFunds = dto.InsuranceFunds, Notes = Clean(dto.Notes) };
         await unitOfWork.Repository<PayrollRecord>().AddAsync(record);
@@ -111,18 +113,20 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
                 .Where(x => x.PeriodStart <= endDate && x.PeriodEnd >= startDate)
                 .ToListAsync(cancellationToken);
 
-            var existingEmployeeIds = records.Select(x => x.EmployeeId).ToHashSet();
-
-            var eligible = employees.Where(x => !existingEmployeeIds.Contains(x.Id)).ToArray();
+            var existingKeys = records.Select(x => (x.EmployeeId, x.ShiftNumber)).ToHashSet();
+            var eligible = employees.SelectMany(e => Enumerable.Range(1, e.HasSecondShift ? 2 : 1)
+                .Where(shift => !existingKeys.Contains((e.Id, shift)) && !records.Any(r => r.EmployeeId == e.Id && r.ShiftNumber == shift && r.PeriodStart <= endDate && r.PeriodEnd >= startDate))
+                .Select(shift => (Employee: e, Shift: shift))).ToArray();
 
             await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-            foreach (var employee in eligible)
+            foreach (var (employee, shift) in eligible)
             {
                 var newRecord = new PayrollRecord
                 {
-                    EmployeeId = employee.Id, Employee = null!, PeriodStart = startDate, PeriodEnd = endDate,
-                    AgreedSalary = employee.Salary, InsuranceFunds = employee.InsuranceFunds
+                    EmployeeId = employee.Id, Employee = null!, ShiftNumber = shift, PeriodStart = startDate, PeriodEnd = endDate,
+                    AgreedSalary = shift == 1 ? employee.Salary : employee.SecondShiftSalary,
+                    InsuranceFunds = shift == 1 ? employee.InsuranceFunds : employee.SecondShiftInsuranceFunds
                 };
                 await unitOfWork.Repository<PayrollRecord>().AddAsync(newRecord, cancellationToken);
                 await unitOfWork.Repository<AuditLog>().AddAsync(new AuditLog
@@ -137,7 +141,7 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
                     "CreatePayrollRecordsForAllEmployees", newRecord.Id, startDate, endDate, 0, newRecord.AdvanceDeduction, newRecord.AmountPaid);
             }
             await unitOfWork.CommitTransactionAsync(cancellationToken);
-            return Result.Success(new PayrollBatchResultDto(eligible.Length, employees.Count - eligible.Length));
+            return Result.Success(new PayrollBatchResultDto(eligible.Length, employees.Sum(e => e.HasSecondShift ? 2 : 1) - eligible.Length));
         }
         catch (Exception ex)
         {
@@ -302,8 +306,8 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
         foreach (var item in items)
         {
             var dto = ToDto(item, item.Employee.FullName, paidDaysPerMonth);
-            var attendance = attendanceRows.Where(x => x.EmployeeId == item.EmployeeId && x.AttendanceDate >= item.PeriodStart && x.AttendanceDate <= item.PeriodEnd).ToList();
-            var summary = CalculateAttendanceAndProration(item.Employee, item.PeriodStart, item.PeriodEnd, attendance, paidDaysPerMonth);
+            var attendance = attendanceRows.Where(x => x.EmployeeId == item.EmployeeId && x.ShiftNumber == item.ShiftNumber && x.AttendanceDate >= item.PeriodStart && x.AttendanceDate <= item.PeriodEnd).ToList();
+            var summary = CalculateAttendanceAndProration(item.Employee, item.ShiftNumber, item.PeriodStart, item.PeriodEnd, attendance, paidDaysPerMonth);
             dto.AbsenceDays = summary.AbsenceDays; dto.LateMinutes = summary.LateMinutes; dto.LateDeduction = summary.LateDeduction; dto.ProratedSalary = item.ProratedSalary;
             result.Add(dto);
         }
@@ -311,7 +315,7 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
     }
 
     private static PayrollRecordDto ToDto(PayrollRecord x, string name, int paidDaysPerMonth = DefaultPaidDaysPerMonth) => new()
-    { Id = x.Id, EmployeeId = x.EmployeeId, EmployeeName = name, PeriodStart = x.PeriodStart, PeriodEnd = x.PeriodEnd,
+    { Id = x.Id, EmployeeId = x.EmployeeId, ShiftNumber = x.ShiftNumber, EmployeeName = name, PeriodStart = x.PeriodStart, PeriodEnd = x.PeriodEnd,
       DailySalary = decimal.Round(x.AgreedSalary / paidDaysPerMonth, 2, MidpointRounding.AwayFromZero),
       AgreedSalary = x.AgreedSalary, Additions = x.Additions, Deductions = x.Deductions, AmountPaid = x.AmountPaid,
       PaymentDate = x.PaymentDate, IsPaid = x.IsPaid, IsCalculated = x.IsCalculated, Notes = x.Notes,
@@ -319,7 +323,7 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
       LateDeduction = x.LateDeduction, ProratedSalary = x.ProratedSalary };
     private sealed record AttendancePayrollSummary(int AbsenceDays, int LateMinutes, decimal LateDeduction, decimal ProratedSalary);
 
-    private static AttendancePayrollSummary CalculateAttendanceAndProration(Employee employee, DateOnly periodStart, DateOnly periodEnd,
+    private static AttendancePayrollSummary CalculateAttendanceAndProration(Employee employee, int shiftNumber, DateOnly periodStart, DateOnly periodEnd,
         IReadOnlyCollection<EmployeeAttendance> attendance, int paidDaysPerMonth)
     {
         var start = employee.HireDate > periodStart ? employee.HireDate : periodStart;
@@ -328,9 +332,11 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
         if (end < start) return new AttendancePayrollSummary(0, 0, 0m, 0m);
         var periodDays = periodEnd.DayNumber - periodStart.DayNumber + 1;
         var employedDays = end.DayNumber - start.DayNumber + 1;
-        var prorated = periodDays <= 0 ? 0m : decimal.Round(employee.Salary * employedDays / periodDays, 2, MidpointRounding.AwayFromZero);
+        var monthlySalary = shiftNumber == 1 ? employee.Salary : employee.SecondShiftSalary;
+        var prorated = periodDays <= 0 ? 0m : decimal.Round(monthlySalary * employedDays / periodDays, 2, MidpointRounding.AwayFromZero);
         var byDate = attendance.GroupBy(x => x.AttendanceDate).ToDictionary(x => x.Key, x => x.OrderByDescending(row => row.UpdatedAt ?? row.CreatedAt).First());
-        var scheduledStart = TimeOnly.TryParse(employee.ShiftStartTime, CultureInfo.InvariantCulture, out var parsedStart) ? parsedStart : DefaultEmployeeStartTime;
+        var startValue = shiftNumber == 1 ? employee.ShiftStartTime : employee.SecondShiftStartTime;
+        var scheduledStart = TimeOnly.TryParse(startValue, CultureInfo.InvariantCulture, out var parsedStart) ? parsedStart : DefaultEmployeeStartTime;
         var absences = 0;
         var lateMinutes = 0;
         var through = end < DateOnly.FromDateTime(DateTime.Today) ? end : DateOnly.FromDateTime(DateTime.Today);
@@ -345,7 +351,7 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
                 if (minutes > 0) lateMinutes += (int)Math.Ceiling(minutes);
             }
         }
-        var hourly = employee.Salary / (paidDaysPerMonth * 4.5m);
+        var hourly = monthlySalary / (paidDaysPerMonth * 4.5m);
         var deduction = decimal.Round(lateMinutes * hourly / 60m, 2, MidpointRounding.AwayFromZero);
         return new AttendancePayrollSummary(absences, lateMinutes, deduction, prorated);
     }
