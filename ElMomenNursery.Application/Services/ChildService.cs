@@ -37,7 +37,7 @@ public class ChildService(IUnitOfWork unitOfWork, ILogger<ChildService> logger, 
             return PersistenceErrorMapper.FromException(exception);
         }
     }
-    public async Task<Result<ChildDto>> CreatePendingRegistrationAsync(string childName, CancellationToken cancellationToken = default)
+    public async Task<Result<ChildDto>> CreatePendingRegistrationAsync(string childName, Shift shift = Shift.Morning, CancellationToken cancellationToken = default)
     {
         var permissionError = PermissionGuard.Check(permissions, "Students.Create", ChildErrors.PermissionDenied);
         if (permissionError is not null) return permissionError;
@@ -48,7 +48,7 @@ public class ChildService(IUnitOfWork unitOfWork, ILogger<ChildService> logger, 
         {
             FullName = name, Address = string.Empty, EnrollmentDate = today, DateOfBirth = today,
             Gender = ChildGender.Boy, FatherName = string.Empty, FatherPhone = string.Empty,
-            MotherName = string.Empty, MotherPhone = string.Empty, Shift = Shift.Morning,
+            MotherName = string.Empty, MotherPhone = string.Empty, Shift = shift,
             IsRegistrationComplete = false
         };
         await unitOfWork.Repository<Child>().AddAsync(child, cancellationToken);

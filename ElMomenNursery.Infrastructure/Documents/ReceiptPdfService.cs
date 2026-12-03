@@ -57,17 +57,16 @@ public sealed class ReceiptPdfService(string dataDirectory, PrinterOptions? prin
                 {
                     if (File.Exists(logo))
                     {
-                        row.ConstantItem(58).Height(50).Image(logo).FitArea();
+                        row.ConstantItem(66).Height(58).Image(logo).FitArea();
                         row.ConstantItem(4);
                     }
-                    row.RelativeItem().Column(c =>
+                    row.RelativeItem().AlignTop().PaddingTop(26).Column(c =>
                     {
-                        c.Item().AlignCenter().Text(receipt.NurseryName).Bold().FontSize(fontSize + 3);
-                        if (!string.IsNullOrWhiteSpace(receipt.NurseryAddress)) c.Item().AlignCenter().Text(receipt.NurseryAddress);
-                        if (!string.IsNullOrWhiteSpace(receipt.NurseryPhone)) c.Item().AlignCenter().Text(receipt.NurseryPhone);
+                        c.Item().AlignRight().Text(receipt.NurseryName).Bold().FontSize(fontSize + 1);
+                        if (!string.IsNullOrWhiteSpace(receipt.NurseryAddress)) c.Item().AlignRight().Text(receipt.NurseryAddress);
+                        if (!string.IsNullOrWhiteSpace(receipt.NurseryPhone)) c.Item().AlignRight().Text(receipt.NurseryPhone);
                     });
                 });
-                if (isCopy) column.Item().AlignCenter().Text("نسخة").Bold().FontSize(fontSize + 1);
                 AddPair("رقم الإيصال", receipt.ReceiptNumber);
                 AddPair("التاريخ والوقت", receipt.PaidAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"));
                 AddPair("الطفل", receipt.ChildName, emphasizeValue: true);

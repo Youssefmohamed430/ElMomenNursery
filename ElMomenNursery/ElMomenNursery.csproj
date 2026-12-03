@@ -8,8 +8,8 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <UseWindowsForms>true</UseWindowsForms>
-    <AssemblyName>نظام إدارة حضانة المؤمن الصغير</AssemblyName>
-    <Product>نظام إدارة حضانة المؤمن الصغير</Product>
+    <AssemblyName>نظام إدارة حضانة دار المؤمن الصغير</AssemblyName>
+    <Product>نظام إدارة حضانة دار المؤمن الصغير</Product>
     <ApplicationIcon>Resources\Branding\AlMoumenNursery.ico</ApplicationIcon>
   </PropertyGroup>
 

@@ -308,8 +308,8 @@ public sealed class SubscriptionService : ISubscriptionService
     private static string GetNurseryName(IReadOnlyCollection<AppSetting> settings)
     {
         var configuredName = settings.FirstOrDefault(x => x.Key == "Nursery.Name")?.Value;
-        return string.IsNullOrWhiteSpace(configuredName) || configuredName == "حضانة المؤمن"
-            ? "حضانة المؤمن الصغير" : configuredName;
+        return string.IsNullOrWhiteSpace(configuredName) || configuredName is "حضانة المؤمن" or "حضانة المؤمن الصغير"
+            ? "حضانة دار المؤمن الصغير" : configuredName;
     }
 
     private static string SubscriptionValues(Subscription s, decimal paid) => $"childId={s.ChildId};period={s.PeriodStart:yyyy-MM-dd}..{s.PeriodEnd:yyyy-MM-dd};due={s.AmountDue};paid={paid};status={s.Status}";

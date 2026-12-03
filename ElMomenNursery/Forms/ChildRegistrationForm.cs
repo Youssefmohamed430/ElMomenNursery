@@ -1,6 +1,7 @@
 using ElMomenNursery.Application.DTOs;
 using ElMomenNursery.Application.IServices;
 using ElMomenNursery.Controls;
+using ElMomenNursery.Domain.Entities;
 using ElMomenNursery.Domain.Enums;
 using Microsoft.Extensions.DependencyInjection;
 using static ElMomenNursery.Forms.MainForm;
@@ -12,6 +13,8 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
     private readonly IServiceScopeFactory _scopes;
     private readonly UserSession _session;
     private readonly TextBox _name = new() { Dock = DockStyle.Fill, MaxLength = 100, PlaceholderText = "اسم الطفل فقط" };
+    private readonly ComboBox _shift = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+    private readonly ComboBox _classroom = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly DateTimePicker _start = new() { Format = DateTimePickerFormat.Short, Dock = DockStyle.Fill };
     private readonly DateTimePicker _end = new() { Format = DateTimePickerFormat.Short, Dock = DockStyle.Fill };
     private readonly NumericUpDown _due = new() { Minimum = 0, Maximum = 10000000, DecimalPlaces = 2, ThousandsSeparator = true, Dock = DockStyle.Fill };
@@ -25,10 +28,15 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
     public ChildRegistrationForm(IServiceScopeFactory scopes, UserSession session)
     {
         _scopes = scopes; _session = session; Text = "تسجيل طفل جديد"; StartPosition = FormStartPosition.CenterParent;
-        Size = new Size(650, 470); MinimumSize = new Size(560, 420); RightToLeft = RightToLeft.Yes; RightToLeftLayout = true;
+        Size = new Size(700, 570); MinimumSize = new Size(600, 480); RightToLeft = RightToLeft.Yes; RightToLeftLayout = true;
         Font = new Font("Segoe UI", 10F); BackColor = Color.WhiteSmoke;
         var today = DateTime.Today; _start.Value = today; _end.Value = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month));
         _method.Items.AddRange(["نقدًا", "تحويل بنكي", "أخرى"]); _method.SelectedIndex = 0;
+        _shift.Items.AddRange([new ShiftOption(Shift.Morning, "فترة صباحية"), new ShiftOption(Shift.Afternoon, "فترة مسائية"),
+            new ShiftOption(Shift.FullDay, "يوم كامل"), new ShiftOption(Shift.PeriodAndAHalf, "فترة ونصف")]);
+        _shift.SelectedIndex = 0;
+        var canManageClasses = session.HasPermission("Classes.Manage");
+        _classroom.Enabled = canManageClasses;
         _paid.Enabled = session.HasPermission("Payments.Create");
         _due.ValueChanged += (_, _) =>
         {
@@ -41,9 +49,11 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
         _addSubscription.Visible = canCreateSubscription;
         _addStoreInvoice.Visible = canCreateStoreInvoice;
         var table = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, AutoScroll = true };
-        table.RowCount = 2 + (canCreateSubscription ? 6 : 0) + (canCreateStoreInvoice ? 1 : 0);
+        table.RowCount = 4 + (canCreateSubscription ? 6 : 0) + (canCreateStoreInvoice ? 1 : 0);
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185)); table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         Add("اسم الطفل", _name);
+        Add("الفترة", _shift);
+        if (canManageClasses) Add("الفصل", _classroom);
         if (canCreateSubscription)
         {
             Add("", _addSubscription); Add("بداية الاشتراك", _start); Add("نهاية الاشتراك", _end);
@@ -55,6 +65,7 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
         actions.Controls.AddRange([cancel, save]); table.RowStyles.Add(new RowStyle(SizeType.Absolute, 52)); table.Controls.Add(actions, 1, table.RowCount - 1); Controls.Add(table); CancelButton = cancel;
         _addSubscription.CheckedChanged += (_, _) => SetSubscriptionFields(_addSubscription.Checked);
         save.Click += async (_, _) => await SaveAsync();
+        Shown += async (_, _) => await LoadClassroomsAsync(canManageClasses);
 
         void Add(string label, Control input)
         {
@@ -69,17 +80,53 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
         foreach (var control in new Control[] { _start, _end, _due, _paid, _method }) control.Enabled = enabled;
     }
 
+    private async Task LoadClassroomsAsync(bool canManageClasses)
+    {
+        if (!canManageClasses) return;
+        await using var scope = _scopes.CreateAsyncScope();
+        _classroom.Items.Clear();
+        _classroom.Items.Add(new ClassroomOption(null, "اختر الفصل"));
+        var result = await scope.ServiceProvider.GetRequiredService<IClassroomService>().GetClassroomsAsync();
+        if (result.IsFailure) { AppDialog.ShowInformation(this, Text, result.Error.Description); return; }
+        foreach (var classroom in result.Value) _classroom.Items.Add(new ClassroomOption(classroom.Id, classroom.Name));
+        _classroom.SelectedIndex = _classroom.Items.Count > 1 ? 1 : 0;
+    }
+
+    private sealed record ShiftOption(Shift Value, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
+    private sealed record ClassroomOption(Guid? Id, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
     private async Task SaveAsync()
     {
         if (string.IsNullOrWhiteSpace(_name.Text)) { AppDialog.ShowInformation(this, Text, "اكتب اسم الطفل."); _name.Focus(); return; }
+        if (_classroom.Enabled && _classroom.Items.Count > 1 && (_classroom.SelectedItem as ClassroomOption)?.Id is null)
+        { AppDialog.ShowInformation(this, Text, "اختر الفصل التابع له الطفل."); _classroom.Focus(); return; }
         if (_addSubscription.Checked && _session.HasPermission("Subscriptions.Manage") && _start.Value.Date > _end.Value.Date)
         { AppDialog.ShowInformation(this, Text, "نهاية الاشتراك يجب أن تكون بعد بدايته."); return; }
         if (_paid.Value > _due.Value) { AppDialog.ShowInformation(this, Text, "المبلغ المدفوع لا يمكن أن يزيد على قيمة الاشتراك."); return; }
         await UiGuard.RunAsync(this, "Child.RegisterPending", async () =>
         {
             await using var scope = _scopes.CreateAsyncScope();
-            var childResult = await scope.ServiceProvider.GetRequiredService<IChildService>().CreatePendingRegistrationAsync(_name.Text);
+            var childResult = await scope.ServiceProvider.GetRequiredService<IChildService>().CreatePendingRegistrationAsync(
+                _name.Text, ((ShiftOption)_shift.SelectedItem!).Value);
             if (childResult.IsFailure) { AppDialog.ShowInformation(this, Text, childResult.Error.Description); return; }
+            var classroomId = (_classroom.SelectedItem as ClassroomOption)?.Id;
+            if (classroomId.HasValue)
+            {
+                var assignment = await scope.ServiceProvider.GetRequiredService<IClassroomService>()
+                    .AssignChildAsync(childResult.Value.Id, classroomId, DateOnly.FromDateTime(DateTime.Today));
+                if (assignment.IsFailure)
+                {
+                    AppDialog.ShowInformation(this, Text, $"تم حفظ التسجيل المبدئي، لكن تعذر إسناد الفصل: {assignment.Error.Description}");
+                    DialogResult = DialogResult.OK; Close(); return;
+                }
+            }
             var shouldSubscribe = _addSubscription.Checked && _session.HasPermission("Subscriptions.Manage");
             if (shouldSubscribe)
             {

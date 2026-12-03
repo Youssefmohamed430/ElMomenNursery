@@ -42,7 +42,7 @@ public sealed class ReceiptPrinterService(PrinterOptions options) : IReceiptPrin
             using var boldFont = new Font(font, FontStyle.Bold);
             using var titleFont = new Font(font.FontFamily, font.Size + 2, FontStyle.Bold, GraphicsUnit.Point);
             var logoPath = Path.Combine(AppContext.BaseDirectory, "Resources", "Branding", "AlMoumenNurseryLogoTransparent.png");
-            var lines = BuildLines(receipt, isCopy);
+            var lines = BuildLines(receipt);
 
             document.PrintPage += (_, e) =>
             {
@@ -95,7 +95,7 @@ public sealed class ReceiptPrinterService(PrinterOptions options) : IReceiptPrin
         }
     }
 
-    private static IReadOnlyList<ReceiptLine> BuildLines(PaymentReceiptDto receipt, bool isCopy)
+    private static IReadOnlyList<ReceiptLine> BuildLines(PaymentReceiptDto receipt)
     {
         var lines = new List<ReceiptLine>
         {
@@ -103,7 +103,6 @@ public sealed class ReceiptPrinterService(PrinterOptions options) : IReceiptPrin
         };
         if (!string.IsNullOrWhiteSpace(receipt.NurseryAddress)) lines.Add(new(receipt.NurseryAddress));
         if (!string.IsNullOrWhiteSpace(receipt.NurseryPhone)) lines.Add(new(receipt.NurseryPhone));
-        if (isCopy) lines.Add(new("نسخة", true));
         lines.Add(new("────────────────────────"));
         lines.Add(new($"رقم الإيصال: {receipt.ReceiptNumber}"));
         lines.Add(new($"التاريخ: {receipt.PaidAt.ToLocalTime():dd/MM/yyyy HH:mm}"));

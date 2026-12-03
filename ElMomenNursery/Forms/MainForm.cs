@@ -34,7 +34,7 @@ public sealed class MainForm : ResponsiveForm
         _scopeFactory = scopeFactory;
         var currentDate = DateOnly.FromDateTime(DateTime.Today);
         _lastEnsuredPayrollMonth = monthlyRecordsEnsured ? new DateOnly(currentDate.Year, currentDate.Month, 1) : DateOnly.MinValue;
-        Text = "نظام إدارة حضانة المؤمن الصغير";
+        Text = "نظام إدارة حضانة دار المؤمن الصغير";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(800, 560);
         Size = new Size(1440, 900);
@@ -140,7 +140,7 @@ public sealed class MainForm : ResponsiveForm
             SizeMode = PictureBoxSizeMode.Zoom,
             BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 12, 0),
-            AccessibleName = "شعار حضانة المؤمن الصغير"
+            AccessibleName = "شعار حضانة دار المؤمن الصغير"
         };
 
         var logoPath = Path.Combine(AppContext.BaseDirectory, "Resources", "Branding", "AlMoumenNurseryLogo.jpeg");
@@ -165,7 +165,7 @@ public sealed class MainForm : ResponsiveForm
         var brandText = new Panel { Width = 330, Height = 68, Margin = new Padding(0, 1, 0, 0) };
         var brandName = new Label
         {
-            Text = "نظام إدارة حضانة المؤمن الصغير",
+            Text = "نظام إدارة حضانة دار المؤمن الصغير",
             Dock = DockStyle.Top,
             Height = 36,
             Font = new Font("Segoe UI", 16F, FontStyle.Bold, GraphicsUnit.Point),
@@ -294,7 +294,7 @@ public sealed class MainForm : ResponsiveForm
 
         var footer = new Label
         {
-            Text = "حضانة المؤمن الصغير",
+            Text = "حضانة دار المؤمن الصغير",
             Dock = DockStyle.Bottom,
             Height = 42,
             TextAlign = ContentAlignment.MiddleLeft,
@@ -390,7 +390,7 @@ public sealed class MainForm : ResponsiveForm
             RightToLeft = RightToLeft.Yes
         };
 
-        var title = CreateHeading("أهلًا بك في نظام حضانة المؤمن الصغير", 22F);
+        var title = CreateHeading("أهلًا بك في نظام حضانة دار المؤمن الصغير", 22F);
         var subtitle = new Label
         {
             Text = "اختر القسم الذي تريد العمل فيه.",

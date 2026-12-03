@@ -37,12 +37,12 @@ public sealed class LoginForm : ResponsiveForm
         _switchDatabase.Click += SwitchDatabase;
         _restoreBackup.FlatAppearance.BorderColor = BrandPalette.Border;
         _restoreBackup.Click += RestoreBackup;
-        Text = "تسجيل الدخول - حضانة المؤمن الصغير";
+        Text = "تسجيل الدخول - حضانة دار المؤمن الصغير";
         StartPosition = FormStartPosition.CenterScreen; MinimumSize = new Size(520, 670); Size = new Size(560, 700);
         BackColor = BrandPalette.AppBackground; Font = new Font("Segoe UI", 10F); RightToLeft = RightToLeft.Yes; RightToLeftLayout = true;
         var card = new Panel { BackColor = BrandPalette.Surface, Size = new Size(410, 600), Anchor = AnchorStyles.None };
         var heading = new Label { Text = "تسجيل الدخول", Font = new Font("Segoe UI", 21F, FontStyle.Bold), ForeColor = BrandPalette.Text, TextAlign = ContentAlignment.MiddleCenter };
-        var subtitle = new Label { Text = "نظام إدارة حضانة المؤمن الصغير", ForeColor = BrandPalette.MutedText, TextAlign = ContentAlignment.MiddleCenter };
+        var subtitle = new Label { Text = "نظام إدارة حضانة دار المؤمن الصغير", ForeColor = BrandPalette.MutedText, TextAlign = ContentAlignment.MiddleCenter };
         var userLabel = LabelFor("اسم المستخدم"); var passLabel = LabelFor("كلمة المرور");
         _password.UseSystemPasswordChar = true;
         _submit.FlatAppearance.BorderSize = 0; _submit.Click += Submit;
@@ -123,9 +123,9 @@ public sealed class LoginForm : ResponsiveForm
             if (result.IsFailure) { _note.Text = result.Error.Description; return; }
             _setupMode = result.Value;
             if (IsDisposed || _note.IsDisposed || _submit.IsDisposed) return;
-            Text = _setupMode ? "إعداد المسؤول الأول - حضانة المؤمن الصغير" : "تسجيل الدخول - حضانة المؤمن الصغير";
+            Text = _setupMode ? "إعداد المسؤول الأول - حضانة دار المؤمن الصغير" : "تسجيل الدخول - حضانة دار المؤمن الصغير";
             heading.Text = _setupMode ? "إنشاء حساب المسؤول" : "تسجيل الدخول";
-            subtitle.Text = _setupMode ? "اختر اسم مستخدم وكلمة مرور قوية للمسؤول الأول" : "مرحبًا بك في نظام إدارة حضانة المؤمن الصغير";
+            subtitle.Text = _setupMode ? "اختر اسم مستخدم وكلمة مرور قوية للمسؤول الأول" : "مرحبًا بك في نظام إدارة حضانة دار المؤمن الصغير";
             _submit.Text = _setupMode ? "إنشاء الحساب" : "دخول";
             _fullName.Visible = _nameLabel.Visible = _setupMode;
             _note.Text = _setupMode ? "كلمة المرور 12 حرفًا على الأقل، وبها أحرف وأرقام." : "";

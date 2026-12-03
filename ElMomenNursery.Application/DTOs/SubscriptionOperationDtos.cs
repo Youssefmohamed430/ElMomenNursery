@@ -8,4 +8,4 @@ public sealed record RecordPaymentDto(decimal Amount, PaymentMethod PaymentMetho
 public sealed record PaymentReceiptDto(Guid PaymentId, string ReceiptNumber, DateTimeOffset PaidAt, string ChildName,
     DateOnly PeriodStart, DateOnly PeriodEnd, decimal AmountDue, decimal PaidBefore,
     decimal PaidNow, decimal RemainingAmount, PaymentMethod PaymentMethod, string? Reference, string? ReceivedBy,
-    string? Notes, string NurseryName = "حضانة المؤمن الصغير", string? NurseryAddress = null, string? NurseryPhone = null);
+    string? Notes, string NurseryName = "حضانة دار المؤمن الصغير", string? NurseryAddress = null, string? NurseryPhone = null);

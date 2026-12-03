@@ -156,8 +156,8 @@ public sealed class InvoiceService(IUnitOfWork uow, ILogger<InvoiceService> logg
     private static string NurseryName(IReadOnlyCollection<AppSetting> settings)
     {
         var configuredName = settings.FirstOrDefault(x => x.Key == "Nursery.Name")?.Value;
-        return string.IsNullOrWhiteSpace(configuredName) || configuredName == "حضانة المؤمن"
-            ? "حضانة المؤمن الصغير" : configuredName;
+        return string.IsNullOrWhiteSpace(configuredName) || configuredName is "حضانة المؤمن" or "حضانة المؤمن الصغير"
+            ? "حضانة دار المؤمن الصغير" : configuredName;
     }
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
