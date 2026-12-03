@@ -15,6 +15,8 @@ Subscriptions and payments need a stable local receipt identifier, a readable Ar
 4. **Cancellation and deletion:** cancellation changes status and records the reason/audit. Deletion is permitted only when the subscription has no payment or allocation records; paid history is preserved.
 5. **Local receipt identity:** receipt content uses the supplied logo and nursery name. Optional address/phone values are read from `AppSettings` keys `Nursery.Address` and `Nursery.Phone` and omitted when absent. The accepted configuration key names and wording remain owner-reviewable.
 6. **Initial payment:** initial payment, allocation, subscription, receipt sequence, and audit entry are persisted together. `Payments.Create` is required in addition to `Subscriptions.Manage` when an initial payment is included.
+7. **Payment date:** the cashier may choose the actual payment date when recording an initial or later subscription payment. That date determines the finance day on which the payment is reported; the default is today.
+8. **Payment correction:** a payment can be voided from Finance by an authorized income manager, with a required reason and audit entry. The original payment remains stored, is excluded from finance totals, and its amount returns to the subscription balance/status. Manual income and external expenses keep their existing edit and delete/void actions.
 
 ## Open owner decisions
 
@@ -25,3 +27,4 @@ Subscriptions and payments need a stable local receipt identifier, a readable Ar
 - Confirm whether a payment amount should also be printed in words.
 - Confirm overlap policy; the current implementation warns and asks before continuing.
 - Confirm naming and values for optional nursery identity settings.
+- Confirm whether payment dates may be backdated beyond the date picker range (current UI permits dates supported by Windows DateTimePicker).

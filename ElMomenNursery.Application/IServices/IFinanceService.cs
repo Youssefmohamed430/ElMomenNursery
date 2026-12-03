@@ -48,4 +48,6 @@ public interface IFinanceService
     Task<Result> DeleteManualIncomeAsync(
         Guid id,
         CancellationToken cancellationToken = default);
+
+    Task<Result> VoidSubscriptionPaymentAsync(Guid paymentId, string reason, CancellationToken cancellationToken = default);
 }

@@ -134,7 +134,7 @@ public sealed class FinanceService(
                     Reference = p.ReceiptNumber ?? p.Reference,
                     RecordedBy = p.ReceivedByUser?.FullName ?? "—",
                     CreatedAt = p.CreatedAt,
-                    IsEditable = false
+                    IsEditable = true
                 });
             }
 
@@ -672,6 +672,40 @@ public sealed class FinanceService(
         catch (Exception ex)
         {
             logger.LogError(ex, "Error deleting manual income {Id}", id);
+            return Result.Failure(PersistenceErrorMapper.FromException(ex));
+        }
+    }
+
+    public async Task<Result> VoidSubscriptionPaymentAsync(Guid paymentId, string reason, CancellationToken cancellationToken = default)
+    {
+        if (!Allowed("Finance.ManageIncome")) return CommonErrors.PermissionDenied;
+        if (string.IsNullOrWhiteSpace(reason)) return SubscriptionErrors.ReasonRequired;
+        try
+        {
+            var payment = await unitOfWork.Repository<Payment>().FirstOrDefaultAsync(x => x.Id == paymentId,
+                asNoTracking: false, includeProperties: [nameof(Payment.Subscription)], cancellationToken: cancellationToken);
+            if (payment is null || payment.Subscription is null) return SubscriptionErrors.NotFound;
+            if (payment.Status != PaymentStatus.Posted) return FinanceErrors.IncomeNotFound;
+            var before = $"المبلغ={payment.Amount}; التاريخ={payment.PaidAt:O}; الحالة={payment.Status}";
+            payment.Status = PaymentStatus.Voided;
+            var posted = await unitOfWork.Repository<PaymentAllocation>().Query()
+                .Where(x => x.SubscriptionId == payment.SubscriptionId && x.PaymentId != payment.Id && x.Payment.Status == PaymentStatus.Posted)
+                .Select(x => x.AmountApplied).ToListAsync(cancellationToken);
+            var paid = posted.Sum();
+            if (payment.Subscription.Status is not (SubscriptionStatus.Cancelled or SubscriptionStatus.Waived))
+                payment.Subscription.Status = SubscriptionService.ComputeStatus(payment.Subscription.AmountDue, paid);
+            await unitOfWork.Repository<AuditLog>().AddAsync(new AuditLog
+            {
+                Action = "Payment.Voided", EntityType = nameof(Payment), EntityId = payment.Id.ToString("D"),
+                UserAccountId = sessions.CurrentUser?.UserId,
+                ChangeSummary = $"قبل: {before}; بعد: الحالة={payment.Status}; السبب: {reason.Trim()}; المستخدم: {sessions.CurrentUser?.FullName ?? "—"}"
+            }, cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            return Result.Success("تم إلغاء الدفعة وإعادة المبلغ إلى مستحقات الاشتراك.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error voiding subscription payment {PaymentId}", paymentId);
             return Result.Failure(PersistenceErrorMapper.FromException(ex));
         }
     }

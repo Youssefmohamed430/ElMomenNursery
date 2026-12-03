@@ -63,6 +63,25 @@ public sealed class SubscriptionTests
     }
 
     [Fact]
+    public async Task Create_allows_subscription_period_to_start_before_child_enrollment_date()
+    {
+        await using var db = await CreateDb();
+        var child = Child("طفل بتاريخ سابق");
+        db.Children.Add(child);
+        await db.SaveChangesAsync();
+        var start = child.EnrollmentDate.AddDays(-2);
+        var result = await Service(db).CreateSubscriptionAsync(new CreateSubscriptionDto
+        {
+            ChildId = child.Id,
+            PeriodStart = start,
+            PeriodEnd = child.EnrollmentDate.AddMonths(1),
+            AmountDue = 100
+        });
+        Assert.True(result.IsSuccess);
+        Assert.Equal(start, result.Value.PeriodStart);
+    }
+
+    [Fact]
     public async Task Delete_with_payment_is_rejected_and_cancel_is_preserved()
     {
         await using var db = await CreateDb(); var child = Child("طفل"); var sub = new Subscription { ChildId = child.Id, Child = child, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate.AddMonths(1), AmountDue = 100 };

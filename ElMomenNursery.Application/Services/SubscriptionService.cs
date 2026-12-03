@@ -27,8 +27,8 @@ public sealed class SubscriptionService : ISubscriptionService
                 enrollment.StartDate <= today && (enrollment.EndDate == null || enrollment.EndDate >= today)));
         }
         if (filter.Status is not null) q = q.Where(x => x.Status == filter.Status);
-        if (filter.PeriodFrom is DateOnly from) q = q.Where(x => x.PeriodStart >= from);
-        if (filter.PeriodTo is DateOnly to) q = q.Where(x => x.PeriodEnd <= to);
+        if (filter.PeriodFrom is DateOnly from) q = q.Where(x => x.PeriodEnd >= from);
+        if (filter.PeriodTo is DateOnly to) q = q.Where(x => x.PeriodStart <= to);
         var rows = await q.ToListAsync(ct);
         var text = ArabicNameNormalizer.Normalize(filter.SearchText);
         if (text.Length > 0)
@@ -36,9 +36,11 @@ public sealed class SubscriptionService : ISubscriptionService
         var ids = rows.Select(x => x.Id).ToArray();
         var allocations = await unitOfWork.Repository<PaymentAllocation>().Query()
             .Where(x => ids.Contains(x.SubscriptionId) && x.Payment.Status == PaymentStatus.Posted)
-            .Select(x => new { x.SubscriptionId, x.AmountApplied }).ToListAsync(ct);
+            .Select(x => new { x.SubscriptionId, x.AmountApplied, x.Payment.PaidAt }).ToListAsync(ct);
         var paid = allocations.GroupBy(x => x.SubscriptionId).ToDictionary(g => g.Key, g => g.Sum(x => x.AmountApplied));
-        var result = rows.Select(x => ToDto(x, paid.GetValueOrDefault(x.Id)))
+        var latestPaymentDates = allocations.GroupBy(x => x.SubscriptionId)
+            .ToDictionary(g => g.Key, g => (DateOnly?)DateOnly.FromDateTime(g.Max(x => x.PaidAt).LocalDateTime));
+        var result = rows.Select(x => ToDto(x, paid.GetValueOrDefault(x.Id), latestPaymentDates.GetValueOrDefault(x.Id)))
             .Where(x => !filter.OnlyWithBalance || x.RemainingAmount > 0)
             .OrderBy(x => x.PeriodStart).ThenBy(x => x.ChildName, StringComparer.CurrentCulture).ToArray();
         return Result.Success<IReadOnlyList<SubscriptionDto>>(result);
@@ -58,16 +60,23 @@ public sealed class SubscriptionService : ISubscriptionService
         if (!Allowed("Subscriptions.View")) return SubscriptionErrors.PermissionDenied;
         var item = await GetTrackedSubscription(id, false, ct);
         if (item is null) return SubscriptionErrors.NotFound;
-        return ToDto(item, await PaidAsync(id, ct));
+        var allocations = await unitOfWork.Repository<PaymentAllocation>().Query()
+            .Where(x => x.SubscriptionId == id && x.Payment.Status == PaymentStatus.Posted)
+            .Select(x => new { x.AmountApplied, x.Payment.PaidAt }).ToListAsync(ct);
+        DateOnly? latestPaymentDate = allocations.Count == 0 ? null : DateOnly.FromDateTime(allocations.Max(x => x.PaidAt).LocalDateTime);
+        return ToDto(item, allocations.Sum(x => x.AmountApplied), latestPaymentDate);
     }
 
     public async Task<Result<IReadOnlyList<SubscriptionDto>>> GetSubscriptionsForChildAsync(Guid childId, CancellationToken ct = default)
     {
         if (!Allowed("Subscriptions.View")) return SubscriptionErrors.PermissionDenied;
         var rows = await unitOfWork.Repository<Subscription>().Query().Include(x => x.Child).Where(x => x.ChildId == childId).ToListAsync(ct);
-        var payments = await unitOfWork.Repository<PaymentAllocation>().Query().Where(x => rows.Select(s => s.Id).Contains(x.SubscriptionId) && x.Payment.Status == PaymentStatus.Posted).ToListAsync(ct);
+        var payments = await unitOfWork.Repository<PaymentAllocation>().Query().Where(x => rows.Select(s => s.Id).Contains(x.SubscriptionId) && x.Payment.Status == PaymentStatus.Posted)
+            .Select(x => new { x.SubscriptionId, x.AmountApplied, x.Payment.PaidAt }).ToListAsync(ct);
         var paid = payments.GroupBy(x => x.SubscriptionId).ToDictionary(g => g.Key, g => g.Sum(x => x.AmountApplied));
-        return Result.Success<IReadOnlyList<SubscriptionDto>>(rows.Select(x => ToDto(x, paid.GetValueOrDefault(x.Id))).ToArray());
+        var latestPaymentDates = payments.GroupBy(x => x.SubscriptionId)
+            .ToDictionary(g => g.Key, g => (DateOnly?)DateOnly.FromDateTime(g.Max(x => x.PaidAt).LocalDateTime));
+        return Result.Success<IReadOnlyList<SubscriptionDto>>(rows.Select(x => ToDto(x, paid.GetValueOrDefault(x.Id), latestPaymentDates.GetValueOrDefault(x.Id))).ToArray());
     }
 
     public async Task<Result<IReadOnlyList<ChildLookupDto>>> GetChildLookupAsync(string? search, CancellationToken ct = default)
@@ -93,8 +102,6 @@ public sealed class SubscriptionService : ISubscriptionService
         var child = await unitOfWork.Repository<Child>().FirstOrDefaultAsync(x => x.Id == dto.ChildId, asNoTracking: false, includeProperties: ["Attendances"] ,cancellationToken: ct);
 
         if (child is null) return SubscriptionErrors.ChildNotFound;
-
-        if (dto.PeriodStart < child.EnrollmentDate) return SubscriptionErrors.PeriodBeforeEnrollment;
 
         var lastAttendance = child.Attendances.OrderByDescending(x => x.AttendanceDate).FirstOrDefault();
 
@@ -123,7 +130,7 @@ public sealed class SubscriptionService : ISubscriptionService
             await unitOfWork.Repository<Subscription>().AddAsync(sub, ct);
             if (dto.InitialPayment is not null)
             {
-                initialPayment = await CreatePayment(sub, dto.InitialPayment.Amount, dto.InitialPayment.PaymentMethod, dto.InitialPayment.Reference, dto.InitialPayment.Notes, ct);
+                initialPayment = await CreatePayment(sub, dto.InitialPayment.Amount, dto.InitialPayment.PaymentMethod, dto.InitialPayment.Reference, dto.InitialPayment.Notes, dto.InitialPayment.PaymentDate, ct);
                 await Audit("Payment.Recorded", initialPayment.Id, "مدفوع سابقًا: 0", SubscriptionValues(sub, dto.InitialPayment.Amount), null, ct, nameof(Payment));
             }
             await Audit("Subscription.Created", sub.Id, before, SubscriptionValues(sub, dto.InitialPayment?.Amount ?? 0), null, ct);
@@ -141,7 +148,8 @@ public sealed class SubscriptionService : ISubscriptionService
         }
 
         sub.Child = child;
-        var createdDto = ToDto(sub, dto.InitialPayment?.Amount ?? 0);
+        var createdDto = ToDto(sub, dto.InitialPayment?.Amount ?? 0,
+            initialPayment is null ? null : DateOnly.FromDateTime(initialPayment.PaidAt.LocalDateTime));
         if (initialPayment is not null) createdDto.InitialPaymentReceipt = await WithNurserySettings(ToReceipt(initialPayment, sub, 0, initialPayment.Amount), ct);
         return Result.Success(createdDto, "تم إنشاء الاشتراك.");
     }
@@ -215,7 +223,7 @@ public sealed class SubscriptionService : ISubscriptionService
         await unitOfWork.BeginTransactionAsync(ct);
         try
         {
-            var payment = await CreatePayment(item, dto.Amount, dto.PaymentMethod, dto.Reference, dto.Notes, ct);
+            var payment = await CreatePayment(item, dto.Amount, dto.PaymentMethod, dto.Reference, dto.Notes, dto.PaymentDate, ct);
             var afterPaid = beforePaid + dto.Amount; item.Status = ComputeStatus(item.AmountDue, afterPaid);
             await Audit("Payment.Recorded", payment.Id, before, SubscriptionValues(item, afterPaid), dto.Reason, ct, nameof(Payment));
             await unitOfWork.CommitTransactionAsync(ct);
@@ -273,15 +281,18 @@ public sealed class SubscriptionService : ISubscriptionService
         includeProperties: [nameof(Subscription.Child)], cancellationToken: ct);
     private async Task<decimal> PaidAsync(Guid id, CancellationToken ct) => (await unitOfWork.Repository<PaymentAllocation>().Query().Where(x => x.SubscriptionId == id && x.Payment.Status == PaymentStatus.Posted).Select(x => x.AmountApplied).ToListAsync(ct)).Sum();
 
-    private async Task<Payment> CreatePayment(Subscription sub, decimal amount, PaymentMethod method, string? reference, string? notes, CancellationToken ct)
+    private async Task<Payment> CreatePayment(Subscription sub, decimal amount, PaymentMethod method, string? reference, string? notes, DateOnly? paymentDate, CancellationToken ct)
     {
         var now = DateTimeOffset.Now; var year = now.Year; var key = $"Receipts.Sequence.{year}";
         var setting = await unitOfWork.Repository<AppSetting>().FirstOrDefaultAsync(x => x.Key == key, asNoTracking: false, cancellationToken: ct);
         var sequence = setting is null ? 1 : int.Parse(setting.Value, System.Globalization.CultureInfo.InvariantCulture) + 1;
         if (setting is null) await unitOfWork.Repository<AppSetting>().AddAsync(new AppSetting { Key = key, Value = sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), Description = "عداد أرقام الإيصالات السنوي." }, ct);
         else setting.Value = sequence.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var paidAt = paymentDate is DateOnly day
+            ? new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeZoneInfo.Local.GetUtcOffset(day.ToDateTime(TimeOnly.MinValue)))
+            : now;
         var payment = new Payment { ChildId = sub.ChildId, Child = sub.Child, SubscriptionId = sub.Id, Subscription = sub, Amount = amount,
-            PaidAt = now, PaymentMethod = method, Reference = Clean(reference), Notes = Clean(notes), ReceivedByUserId = sessions.CurrentUser?.UserId,
+            PaidAt = paidAt, PaymentMethod = method, Reference = Clean(reference), Notes = Clean(notes), ReceivedByUserId = sessions.CurrentUser?.UserId,
             ReceiptNumber = $"R-{year}-{sequence:000000}" };
         await unitOfWork.Repository<Payment>().AddAsync(payment, ct);
         var allocation = new PaymentAllocation { Payment = payment, PaymentId = payment.Id, Subscription = sub, SubscriptionId = sub.Id, AmountApplied = amount };
@@ -313,9 +324,9 @@ public sealed class SubscriptionService : ISubscriptionService
     }
 
     private static string SubscriptionValues(Subscription s, decimal paid) => $"childId={s.ChildId};period={s.PeriodStart:yyyy-MM-dd}..{s.PeriodEnd:yyyy-MM-dd};due={s.AmountDue};paid={paid};status={s.Status}";
-    private static SubscriptionDto ToDto(Subscription s, decimal paid) => new() { Id = s.Id, ChildId = s.ChildId, ChildName = s.Child.FullName,
+    private static SubscriptionDto ToDto(Subscription s, decimal paid, DateOnly? lastPaymentDate = null) => new() { Id = s.Id, ChildId = s.ChildId, ChildName = s.Child.FullName,
         PeriodStart = s.PeriodStart, PeriodEnd = s.PeriodEnd,
-        AmountDue = s.AmountDue, PaidAmount = paid, RemainingAmount = Math.Max(0, s.AmountDue - paid), Status = s.Status, Notes = s.Notes, CreatedAt = s.CreatedAt };
+        AmountDue = s.AmountDue, PaidAmount = paid, LastPaymentDate = lastPaymentDate, RemainingAmount = Math.Max(0, s.AmountDue - paid), Status = s.Status, Notes = s.Notes, CreatedAt = s.CreatedAt };
     private PaymentReceiptDto ToReceipt(Payment p, Subscription s, decimal paidBefore, decimal paidAfter) => new(p.Id, p.ReceiptNumber ?? string.Empty,
         p.PaidAt, p.Child.FullName, s.PeriodStart, s.PeriodEnd, s.AmountDue, paidBefore, p.Amount,
         Math.Max(0, s.AmountDue - paidAfter), p.PaymentMethod, p.Reference, p.ReceivedByUser?.FullName ?? (p.ReceivedByUserId == sessions.CurrentUser?.UserId ? sessions.CurrentUser?.FullName : "—") ?? "—", p.Notes);

@@ -28,6 +28,7 @@ public sealed class SubscriptionsPage : UserControl
     private readonly Button _invoiceHistory = Button("سجل الفواتير");
     private readonly Button _edit = Button("تعديل");
     private readonly Button _pay = Button("تسجيل دفعة");
+    private readonly Button _voidPayment = Button("إلغاء آخر دفعة");
     private readonly Button _fine = Button("تسجيل غرامة غياب 15 يوم");
     private readonly Button _cancel = Button("إلغاء الاشتراك");
     private readonly Button _delete = Button("حذف");
@@ -49,10 +50,11 @@ public sealed class SubscriptionsPage : UserControl
         _grid.Columns.AddRange([new DataGridViewButtonColumn { Name = "payPartial", HeaderText = "دفعة جزئية", FlatStyle = FlatStyle.Flat, Width = 68 },
             new DataGridViewButtonColumn { Name = "payFull", HeaderText = "دفع كامل", FlatStyle = FlatStyle.Flat, Width = 68 },
             new DataGridViewTextBoxColumn { HeaderText = "الطفل" }, new DataGridViewTextBoxColumn { HeaderText = "من" }, new DataGridViewTextBoxColumn { HeaderText = "إلى" }, new DataGridViewTextBoxColumn { HeaderText = "المستحق" },
-            new DataGridViewTextBoxColumn { HeaderText = "المدفوع" }, new DataGridViewTextBoxColumn { HeaderText = "المتبقي" }, new DataGridViewTextBoxColumn { HeaderText = "الحالة" },
+            new DataGridViewTextBoxColumn { HeaderText = "المدفوع" }, new DataGridViewTextBoxColumn { HeaderText = "تاريخ آخر دفعة" }, new DataGridViewTextBoxColumn { HeaderText = "المتبقي" }, new DataGridViewTextBoxColumn { HeaderText = "الحالة" },
             new DataGridViewTextBoxColumn { HeaderText = "ملاحظات" }, new DataGridViewTextBoxColumn { HeaderText = "تاريخ الإضافة" }, new DataGridViewTextBoxColumn { Visible = false }]);
         _add.Visible = session.HasPermission("Subscriptions.Manage"); _edit.Visible = _cancel.Visible = _delete.Visible = session.HasPermission("Subscriptions.Manage");
         _pay.Visible = session.HasPermission("Payments.Create"); _fine.Visible = session.HasPermission("Payments.Create") && session.HasPermission("Finance.ManageIncome"); _receipt.Visible = session.HasPermission("Payments.View"); _export.Visible = session.HasPermission("Subscriptions.Export");
+        _voidPayment.Visible = session.HasPermission("Finance.ManageIncome");
         var apply = Button("تطبيق"); var clear = Button("مسح الفلاتر"); var refresh = Button("تحديث");
         _invoice.Visible = session.HasPermission("Payments.Create");
         _invoiceHistory.Visible = session.HasPermission("Payments.View");
@@ -64,7 +66,7 @@ public sealed class SubscriptionsPage : UserControl
         filter.AddField("subscriptions.balance", "الرصيد", _balance);
         filter.AddActions(apply, clear);
         var toolbar = new ActionToolbar { Name = "subscriptions.actions" };
-        toolbar.Add(refresh, _add, _invoice, _invoiceHistory, _edit, _pay, _fine, _cancel, _delete, _receipt, _export);
+        toolbar.Add(refresh, _add, _invoice, _invoiceHistory, _edit, _pay, _voidPayment, _fine, _cancel, _delete, _receipt, _export);
         _grid.Dock = DockStyle.None; _summary.Dock = DockStyle.None;
         Controls.Add(_grid); Controls.Add(_summary); Controls.Add(toolbar); Controls.Add(filter);
         Resize += (_, _) => LayoutContent(); LayoutContent();
@@ -83,7 +85,7 @@ public sealed class SubscriptionsPage : UserControl
             _from.Checked = false; _to.Checked = false; _balance.Checked = false;
             _ = UiGuard.RunAsync(this, "Subscriptions.ClearFilters", LoadAsync);
         };
-        refresh.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Load", LoadAsync);
+        refresh.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Refresh", LoadAsync);
         _add.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Add", () => EditAsync(null));
         _edit.Click += (_, _) => { if (Selected() is { } row) _ = UiGuard.RunAsync(this, "Subscriptions.Edit", () => EditAsync(row)); };
         _invoice.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Invoice", async () => { using var form = new CashierInvoiceForm(_scopes); if (form.ShowDialog(FindForm()) == DialogResult.OK) await LoadAsync(); });
@@ -91,6 +93,7 @@ public sealed class SubscriptionsPage : UserControl
         _cancel.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Cancel", CancelAsync);
         _delete.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Delete", DeleteAsync);
         _pay.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Pay", RecordPaymentAsync);
+        _voidPayment.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.VoidPayment", VoidLastPaymentAsync);
         _fine.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.AbsenceFine", RecordAbsenceFineAsync);
         _receipt.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Receipt", PrintAsync);
         _export.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Export", () => GridExcelExport.SaveAsync((IWin32Window?)FindForm() ?? this, _grid, _excel, "تصدير الاشتراكات", "الاشتراكات"));
@@ -151,7 +154,7 @@ public sealed class SubscriptionsPage : UserControl
         {
             var i = _grid.Rows.Add(row.RemainingAmount > 0 ? "جزئي" : string.Empty, row.RemainingAmount > 0 ? "مدفوع" : string.Empty,
                 row.ChildName, row.PeriodStart.ToString("dd/MM/yyyy"), row.PeriodEnd.ToString("dd/MM/yyyy"),
-                row.AmountDue.ToString("N2"), row.PaidAmount.ToString("N2"), row.RemainingAmount.ToString("N2"), StatusName(row.Status), row.Notes ?? "—", row.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy"), row.Id);
+                row.AmountDue.ToString("N2"), row.PaidAmount.ToString("N2"), row.LastPaymentDate?.ToString("dd/MM/yyyy") ?? "—", row.RemainingAmount.ToString("N2"), StatusName(row.Status), row.Notes ?? "—", row.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy"), row.Id);
             if (row.RemainingAmount <= 0)
                 _grid.Rows[i].Cells["payPartial"].ReadOnly = _grid.Rows[i].Cells["payFull"].ReadOnly = true;
             _grid.Rows[i].DefaultCellStyle.BackColor = RowHighlightPalette.For(RowHighlightPalette.FromStatus(row.Status));
@@ -224,21 +227,34 @@ public sealed class SubscriptionsPage : UserControl
         }, "تعذر تسجيل الدفعة.");
     }
 
+    private async Task VoidLastPaymentAsync()
+    {
+        if (Selected() is not { PaidAmount: > 0 } row) return;
+        var reason = Prompt("سبب إلغاء آخر دفعة");
+        if (string.IsNullOrWhiteSpace(reason)) return;
+        await UiGuard.RunAsync(this, "Subscriptions.VoidPayment", async () =>
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var subscriptions = scope.ServiceProvider.GetRequiredService<ISubscriptionService>();
+            var payments = await subscriptions.GetPaymentsForSubscriptionAsync(row.Id);
+            if (payments.IsFailure) { ShowError(payments.Error.Description); return; }
+            var latest = payments.Value.OrderByDescending(x => x.PaidAt).FirstOrDefault();
+            if (latest is null) { ShowError("لا توجد دفعة مسجلة لهذا الاشتراك."); return; }
+            if (!AppDialog.Confirm(this, "تأكيد إلغاء الدفعة", $"سيتم إلغاء آخر دفعة بقيمة {latest.PaidNow:N2} ج.م بتاريخ {latest.PaidAt.ToLocalTime():dd/MM/yyyy}، وإعادتها للمستحقات واستبعادها من الماليات. هل تريد المتابعة؟")) return;
+            var finance = scope.ServiceProvider.GetRequiredService<IFinanceService>();
+            var result = await finance.VoidSubscriptionPaymentAsync(latest.PaymentId, reason);
+            if (!ResultPresenter.Present(this, "إلغاء آخر دفعة", result)) return;
+            await LoadAsync();
+        }, "تعذر إلغاء الدفعة.");
+    }
+
     private async Task RecordQuickPaymentAsync(SubscriptionDto row, bool partial)
     {
-        RecordPaymentDto? payment = null;
-        if (partial)
-        {
-            using var form = new PaymentEditorForm(row.RemainingAmount, _scopes);
-            if (form.ShowDialog(FindForm()) != DialogResult.OK) return;
-            payment = form.Values;
-        }
-
+        using var form = new PaymentEditorForm(row.RemainingAmount, _scopes, amountEditable: partial);
+        if (form.ShowDialog(FindForm()) != DialogResult.OK || form.Values is null) return;
         await using var scope = _scopes.CreateAsyncScope();
         var service = scope.ServiceProvider.GetRequiredService<ISubscriptionService>();
-        var result = partial
-            ? await service.RecordPaymentAsync(row.Id, payment!)
-            : await service.MarkPaidSubscriptionAsync(row.Id);
+        var result = await service.RecordPaymentAsync(row.Id, form.Values);
         if (!ResultPresenter.Present(this, partial ? "تسجيل دفعة جزئية" : "تسجيل الاشتراك كمدفوع", result)) return;
         await LoadAsync();
         await CreateAndOpenReceiptAsync(result.Value, false);
@@ -293,7 +309,7 @@ public sealed class SubscriptionsPage : UserControl
     }
 
     private SubscriptionDto? Selected() => _grid.SelectedRows.Count == 0 ? null : _rows.FirstOrDefault(x => x.Id == _grid.SelectedRows[0].Tag as Guid?);
-    private void UpdateActions() { var row = Selected(); _edit.Enabled = _cancel.Enabled = _delete.Enabled = row is not null; _pay.Enabled = row is { RemainingAmount: > 0 }; _receipt.Enabled = row is not null; }
+    private void UpdateActions() { var row = Selected(); _edit.Enabled = _cancel.Enabled = _delete.Enabled = row is not null; _pay.Enabled = row is { RemainingAmount: > 0 }; _voidPayment.Enabled = row is { PaidAmount: > 0 }; _receipt.Enabled = row is not null; }
     private void ShowError(string message) => AppDialog.ShowInformation((IWin32Window?)FindForm() ?? this, "الاشتراكات والمدفوعات", message);
     private static string StatusName(SubscriptionStatus s) => s switch { SubscriptionStatus.Pending => "مستحق", SubscriptionStatus.PartiallyPaid => "مدفوع جزئيًا", SubscriptionStatus.Paid => "مدفوع", SubscriptionStatus.Cancelled => "ملغي", SubscriptionStatus.Waived => "معفى", _ => s.ToString() };
     private static Button Button(string text) => new() { Text = text, AutoSize = true, Height = 36, UseVisualStyleBackColor = true };
@@ -327,6 +343,7 @@ internal sealed class SubscriptionEditorForm : ResponsiveForm
     private readonly ComboBox _statusOverride = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
     private readonly DateTimePicker _start = new() { Format = DateTimePickerFormat.Short, Width = 300 };
     private readonly DateTimePicker _end = new() { Format = DateTimePickerFormat.Short, Width = 300 };
+    private readonly DateTimePicker _paymentDate = new() { Format = DateTimePickerFormat.Short, Width = 300 };
     private readonly NumericUpDown _due = new() { Maximum = 10000000, DecimalPlaces = 2, ThousandsSeparator = true, Width = 300 };
     private readonly NumericUpDown _initial = new() { Maximum = 10000000, DecimalPlaces = 2, ThousandsSeparator = true, Width = 300 };
     private readonly Button _saveButton = new() { Text = "حفظ", DialogResult = DialogResult.None, Width = 110 };
@@ -338,14 +355,14 @@ internal sealed class SubscriptionEditorForm : ResponsiveForm
     public SubscriptionEditorForm(IServiceScopeFactory scopes, UserSession session, SubscriptionDto? item)
     {
         _scopes = scopes; _session = session; _item = item; Text = item is null ? "إضافة اشتراك" : "تعديل اشتراك"; Width = 470; Height = 610; StartPosition = FormStartPosition.CenterParent; RightToLeft = RightToLeft.Yes; RightToLeftLayout = true; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false;
-        _method.Items.AddRange(["نقدًا", "تحويل بنكي", "أخرى"]); _method.SelectedIndex = 0; _start.Value = DateTime.Today; _end.Value = DateTime.Today.AddMonths(1);
+        _method.Items.AddRange(["نقدًا", "تحويل بنكي", "أخرى"]); _method.SelectedIndex = 0; _start.Value = DateTime.Today; _end.Value = DateTime.Today.AddMonths(1); _paymentDate.Value = DateTime.Today;
         Shown += async (_, _) => await LookupOptions.LoadAsync(_scopes, _method, "PaymentMethod", ["نقدًا", "تحويل بنكي", "أخرى"]);
         _statusOverride.Items.AddRange(["تلقائي (حسب المدفوع)", "مستحق", "مدفوع جزئيًا", "مدفوع", "ملغي", "معفى"]); _statusOverride.SelectedIndex = 0;
         _statusOverride.SelectedIndexChanged += (_, _) => { if (_statusOverride.SelectedIndex == 5 && _item is null) { _due.Value = 0; _initial.Value = 0; } _initial.Enabled = _item is null && _statusOverride.SelectedIndex != 5; };
         _child.TextUpdate += async (_, _) => { if (!_loadingChildren && _item is null) await SearchChildrenAsync(_child.Text); };
         _child.Enabled = item is null;
         var fields = new List<(string, Control)> { ("الطفل", _child), ("من", _start), ("إلى", _end), ("المستحق", _due), ("حالة الاشتراك", _statusOverride) };
-        if (session.HasPermission("Payments.Create")) fields.AddRange([("المدفوع الآن", _initial), ("طريقة الدفع", _method), ("المرجع", _reference)]);
+        if (session.HasPermission("Payments.Create")) fields.AddRange([("المدفوع الآن", _initial), ("تاريخ الدفع", _paymentDate), ("طريقة الدفع", _method), ("المرجع", _reference)]);
         fields.Add(("ملاحظات", _notes));
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = fields.Count + 1, AutoScroll = true }; panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110)); panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (var i = 0; i < fields.Count; i++) { panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 48)); panel.Controls.Add(new Label { Text = fields[i].Item1, TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, i); fields[i].Item2.Anchor = AnchorStyles.Left | AnchorStyles.Right; panel.Controls.Add(fields[i].Item2, 1, i); }
@@ -422,7 +439,7 @@ internal sealed class SubscriptionEditorForm : ResponsiveForm
                     {
                         var result = await svc.CreateSubscriptionAsync(new CreateSubscriptionDto { ChildId = child.Id,
                             PeriodStart = DateOnly.FromDateTime(_start.Value), PeriodEnd = DateOnly.FromDateTime(_end.Value), AmountDue = _due.Value, Notes = _notes.Text, StatusOverride = SelectedStatusOverride(),
-                            InitialPayment = _initial.Value > 0 ? new InitialPaymentDto(_initial.Value, MethodValue(), _reference.Text, PaymentMethodNote()) : null, ConfirmOverlappingPeriod = overlapConfirmed });
+                            InitialPayment = _initial.Value > 0 ? new InitialPaymentDto(_initial.Value, MethodValue(), _reference.Text, PaymentMethodNote(), DateOnly.FromDateTime(_paymentDate.Value)) : null, ConfirmOverlappingPeriod = overlapConfirmed });
                         if (result.IsFailure && result.Error.Code == "Subscriptions.OverlappingPeriod" && !overlapConfirmed)
                         {
                             if (AppDialog.Confirm(this, "فترة متقاطعة", "توجد فترة اشتراك متقاطعة لهذا الطفل. هل تريد المتابعة؟")) { overlapConfirmed = true; continue; }
@@ -456,16 +473,18 @@ internal sealed class PaymentEditorForm : ResponsiveForm
 {
     private readonly NumericUpDown _amount = new() { DecimalPlaces = 2, ThousandsSeparator = true, Minimum = 0.01m, Width = 240 };
     private readonly ComboBox _method = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
+    private readonly DateTimePicker _date = new() { Format = DateTimePickerFormat.Short, Width = 240 };
     private readonly TextBox _reference = new() { Width = 240 }; private readonly TextBox _notes = new() { Width = 240 };
     public RecordPaymentDto? Values { get; private set; }
-    public PaymentEditorForm(decimal max, IServiceScopeFactory? scopes = null)
+    public PaymentEditorForm(decimal max, IServiceScopeFactory? scopes = null, bool amountEditable = true)
     {
-        Text = "تسجيل دفعة"; Width = 380; Height = 330; StartPosition = FormStartPosition.CenterParent; RightToLeft = RightToLeft.Yes; RightToLeftLayout = true; _amount.Maximum = Math.Max(0.01m, max); _amount.Value = _amount.Maximum; _method.Items.AddRange(["نقدًا", "تحويل بنكي", "أخرى"]); _method.SelectedIndex = 0; Shown += async (_, _) => await LookupOptions.LoadAsync(scopes, _method, "PaymentMethod", ["نقدًا", "تحويل بنكي", "أخرى"]);
-        var labels = new[] { "المبلغ", "طريقة الدفع", "المرجع", "ملاحظات" }; var fields = new Control[] { _amount, _method, _reference, _notes };
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 5 }; grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        Text = "تسجيل دفعة"; Width = 380; Height = 370; StartPosition = FormStartPosition.CenterParent; RightToLeft = RightToLeft.Yes; RightToLeftLayout = true; _amount.Maximum = Math.Max(0.01m, max); _amount.Value = _amount.Maximum; _amount.ReadOnly = !amountEditable; _method.Items.AddRange(["نقدًا", "تحويل بنكي", "أخرى"]); _method.SelectedIndex = 0; Shown += async (_, _) => await LookupOptions.LoadAsync(scopes, _method, "PaymentMethod", ["نقدًا", "تحويل بنكي", "أخرى"]);
+        _date.Value = DateTime.Today;
+        var labels = new[] { "المبلغ", "تاريخ الدفع", "طريقة الدفع", "المرجع", "ملاحظات" }; var fields = new Control[] { _amount, _date, _method, _reference, _notes };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 6 }; grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (var i = 0; i < fields.Length; i++) { grid.Controls.Add(new Label { Text = labels[i], Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight }, 0, i); grid.Controls.Add(fields[i], 1, i); }
-        var ok = new Button { Text = "حفظ", Width = 90 }; ok.Click += (_, _) => { if (_amount.Value <= 0) { AppDialog.ShowInformation(this, Text, "يجب أن يكون مبلغ الدفعة أكبر من صفر."); _amount.Focus(); return; } if (_amount.Value > max) { AppDialog.ShowInformation(this, Text, "المبلغ أكبر من المتبقي."); _amount.Focus(); return; } var method = _method.Text == "نقدًا" ? PaymentMethod.Cash : _method.Text == "تحويل بنكي" ? PaymentMethod.BankTransfer : PaymentMethod.Other; var note = method == PaymentMethod.Other && _method.Text != "أخرى" ? $"طريقة الدفع: {_method.Text}\n{_notes.Text}" : _notes.Text; Values = new RecordPaymentDto(_amount.Value, method, _reference.Text, note); DialogResult = DialogResult.OK; Close(); };
-        var cancel = new Button { Text = "إلغاء", DialogResult = DialogResult.Cancel, Width = 90 }; grid.Controls.Add(ok, 0, 4); grid.Controls.Add(cancel, 1, 4); Controls.Add(grid); AcceptButton = ok; CancelButton = cancel;
+        var ok = new Button { Text = "حفظ", Width = 90 }; ok.Click += (_, _) => { if (_amount.Value <= 0) { AppDialog.ShowInformation(this, Text, "يجب أن يكون مبلغ الدفعة أكبر من صفر."); _amount.Focus(); return; } if (_amount.Value > max) { AppDialog.ShowInformation(this, Text, "المبلغ أكبر من المتبقي."); _amount.Focus(); return; } var method = _method.Text == "نقدًا" ? PaymentMethod.Cash : _method.Text == "تحويل بنكي" ? PaymentMethod.BankTransfer : PaymentMethod.Other; var note = method == PaymentMethod.Other && _method.Text != "أخرى" ? $"طريقة الدفع: {_method.Text}\n{_notes.Text}" : _notes.Text; Values = new RecordPaymentDto(_amount.Value, method, _reference.Text, note, PaymentDate: DateOnly.FromDateTime(_date.Value)); DialogResult = DialogResult.OK; Close(); };
+        var cancel = new Button { Text = "إلغاء", DialogResult = DialogResult.Cancel, Width = 90 }; grid.Controls.Add(ok, 0, 5); grid.Controls.Add(cancel, 1, 5); Controls.Add(grid); AcceptButton = ok; CancelButton = cancel;
     }
 }
 

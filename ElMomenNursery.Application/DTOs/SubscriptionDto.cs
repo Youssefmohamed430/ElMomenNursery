@@ -11,6 +11,7 @@ public class SubscriptionDto
     public DateOnly PeriodEnd { get; set; }
     public decimal AmountDue { get; set; }
     public decimal PaidAmount { get; set; }
+    public DateOnly? LastPaymentDate { get; set; }
     public decimal RemainingAmount { get; set; }
     public PaymentReceiptDto? InitialPaymentReceipt { get; set; }
     public SubscriptionStatus Status { get; set; } = SubscriptionStatus.Pending;

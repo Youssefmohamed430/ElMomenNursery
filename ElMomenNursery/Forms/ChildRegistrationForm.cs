@@ -17,6 +17,7 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
     private readonly ComboBox _classroom = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly DateTimePicker _start = new() { Format = DateTimePickerFormat.Short, Dock = DockStyle.Fill };
     private readonly DateTimePicker _end = new() { Format = DateTimePickerFormat.Short, Dock = DockStyle.Fill };
+    private readonly DateTimePicker _paymentDate = new() { Format = DateTimePickerFormat.Short, Dock = DockStyle.Fill };
     private readonly NumericUpDown _due = new() { Minimum = 0, Maximum = 10000000, DecimalPlaces = 2, ThousandsSeparator = true, Dock = DockStyle.Fill };
     private readonly NumericUpDown _paid = new() { Minimum = 0, Maximum = 10000000, DecimalPlaces = 2, ThousandsSeparator = true, Dock = DockStyle.Fill };
     private bool _paidManuallySet;
@@ -30,7 +31,7 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
         _scopes = scopes; _session = session; Text = "تسجيل طفل جديد"; StartPosition = FormStartPosition.CenterParent;
         Size = new Size(700, 570); MinimumSize = new Size(600, 480); RightToLeft = RightToLeft.Yes; RightToLeftLayout = true;
         Font = new Font("Segoe UI", 10F); BackColor = Color.WhiteSmoke;
-        var today = DateTime.Today; _start.Value = today; _end.Value = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month));
+        var today = DateTime.Today; _start.Value = today; _end.Value = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month)); _paymentDate.Value = today;
         _method.Items.AddRange(["نقدًا", "تحويل بنكي", "أخرى"]); _method.SelectedIndex = 0;
         _shift.Items.AddRange([new ShiftOption(Shift.Morning, "فترة صباحية"), new ShiftOption(Shift.Afternoon, "فترة مسائية"),
             new ShiftOption(Shift.FullDay, "يوم كامل"), new ShiftOption(Shift.PeriodAndAHalf, "فترة ونصف")]);
@@ -49,7 +50,7 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
         _addSubscription.Visible = canCreateSubscription;
         _addStoreInvoice.Visible = canCreateStoreInvoice;
         var table = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 2, AutoScroll = true };
-        table.RowCount = 4 + (canCreateSubscription ? 6 : 0) + (canCreateStoreInvoice ? 1 : 0);
+        table.RowCount = 4 + (canCreateSubscription ? 7 : 0) + (canCreateStoreInvoice ? 1 : 0);
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185)); table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         Add("اسم الطفل", _name);
         Add("الفترة", _shift);
@@ -57,7 +58,7 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
         if (canCreateSubscription)
         {
             Add("", _addSubscription); Add("بداية الاشتراك", _start); Add("نهاية الاشتراك", _end);
-            Add("قيمة الاشتراك", _due); Add("المبلغ المدفوع (افتراضيًا كامل الاشتراك)", _paid); Add("طريقة الدفع", _method);
+            Add("قيمة الاشتراك", _due); Add("المبلغ المدفوع (افتراضيًا كامل الاشتراك)", _paid); Add("تاريخ الدفع", _paymentDate); Add("طريقة الدفع", _method);
         }
         if (canCreateStoreInvoice) Add("", _addStoreInvoice);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
@@ -77,7 +78,7 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
 
     private void SetSubscriptionFields(bool enabled)
     {
-        foreach (var control in new Control[] { _start, _end, _due, _paid, _method }) control.Enabled = enabled;
+        foreach (var control in new Control[] { _start, _end, _due, _paid, _paymentDate, _method }) control.Enabled = enabled;
     }
 
     private async Task LoadClassroomsAsync(bool canManageClasses)
@@ -131,7 +132,7 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
             if (shouldSubscribe)
             {
                 InitialPaymentDto? payment = _paid.Value > 0
-                    ? new InitialPaymentDto(_paid.Value, _method.SelectedIndex switch { 1 => PaymentMethod.BankTransfer, 2 => PaymentMethod.Other, _ => PaymentMethod.Cash })
+                    ? new InitialPaymentDto(_paid.Value, _method.SelectedIndex switch { 1 => PaymentMethod.BankTransfer, 2 => PaymentMethod.Other, _ => PaymentMethod.Cash }, PaymentDate: DateOnly.FromDateTime(_paymentDate.Value))
                     : null;
                 var subscription = await scope.ServiceProvider.GetRequiredService<ISubscriptionService>().CreateSubscriptionAsync(new CreateSubscriptionDto
                 {

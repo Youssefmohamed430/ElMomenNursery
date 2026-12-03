@@ -421,6 +421,25 @@ public sealed class FinancePage : UserControl
         {
             var selected = SelectedIncome();
             if (selected is null || !selected.IsEditable) return;
+            if (selected.TypeLabel == "دفعة اشتراك")
+            {
+                using var prompt = new ResponsiveForm { Text = "سبب إلغاء الدفعة", Width = 430, Height = 170, StartPosition = FormStartPosition.CenterParent, RightToLeft = RightToLeft.Yes, RightToLeftLayout = true };
+                var reason = new TextBox { Left = 20, Top = 20, Width = 370 };
+                var confirm = new Button { Text = "إلغاء الدفعة", Left = 250, Top = 65, Width = 140, DialogResult = DialogResult.OK };
+                var cancel = new Button { Text = "رجوع", Left = 140, Top = 65, Width = 90, DialogResult = DialogResult.Cancel };
+                prompt.Controls.AddRange([reason, confirm, cancel]); prompt.AcceptButton = confirm; prompt.CancelButton = cancel;
+                if (prompt.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(reason.Text)) return;
+                if (!AppDialog.Confirm(this, "تأكيد إلغاء الدفعة", $"سيتم استبعاد مبلغ {selected.Amount:N2} ج.م من الماليات وإعادته لمستحق الاشتراك. هل تريد المتابعة؟")) return;
+                if (_scopes is null) return;
+                await UiGuard.RunAsync(this, "Finance.VoidSubscriptionPayment", async () =>
+                {
+                    await using var scope = _scopes.CreateAsyncScope();
+                    var svc = scope.ServiceProvider.GetRequiredService<IFinanceService>();
+                    var res = await svc.VoidSubscriptionPaymentAsync(selected.Id, reason.Text);
+                    if (ResultPresenter.Present(this, "المقبوضات", res)) await LoadDataAsync();
+                }, "تعذر إلغاء الدفعة.");
+                return;
+            }
             if (!AppDialog.Confirm(this, "تأكيد الحذف", $"هل أنت متأكد من حذف الإيراد اليدوي '{selected.Description}' بقيمة {selected.Amount:N2} ج.م؟"))
                 return;
 
@@ -668,7 +687,7 @@ public sealed class FinancePage : UserControl
     {
         var row = SelectedIncome();
         var canManage = _session?.HasPermission("Finance.ManageIncome") == true;
-        _editIncomeBtn.Enabled = canManage && row is { IsEditable: true };
+        _editIncomeBtn.Enabled = canManage && row is { TypeLabel: "إيراد يدوي", IsEditable: true };
         _deleteIncomeBtn.Enabled = canManage && row is { IsEditable: true };
     }
 
