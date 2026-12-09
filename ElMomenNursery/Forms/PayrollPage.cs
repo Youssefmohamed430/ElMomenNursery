@@ -36,8 +36,12 @@ internal sealed class PayrollPage : UserControl
     private int _defaultGridTop = 300;
     private IReadOnlyList<PayrollRecordDto> _records = [];
     private Guid? _editingPayrollId;
+    private bool _loadBusy;
+    private bool _reloadPending;
+    private bool _suppressSelectionEvents;
+    private int _loadVersion;
 
-    public PayrollPage(IServiceScopeFactory scopes, IExcelExportService excel)
+    public PayrollPage(IServiceScopeFactory scopes, IExcelExportService excel, UserSession? session = null)
     {
         _scopes = scopes; _excel = excel;
         var today = DateTime.Today;
@@ -91,6 +95,7 @@ internal sealed class PayrollPage : UserControl
         RegisterLayoutControl("payroll.grid", _grid);
 
         _savePayroll.Click += (_, _) => { if (!_isCustomizing) _ = UiGuard.RunAsync(this, "Payroll.SaveAndCalculate", SaveAndCalculateAsync); };
+        _savePayroll.Visible = session?.HasPermission("Payroll.Manage") != false;
         calculate.Click += (_, _) => { if (!_isCustomizing) _ = UiGuard.RunAsync(this, "Payroll.CalculateSelected", () => WithSelectedAsync((service, id) => service.CalculateFinalSalary(id), "تم حساب الراتب.")); };
         pay.Click += (_, _) => { if (!_isCustomizing) _ = UiGuard.RunAsync(this, "Payroll.PaySelected", PaySelectedAsync); };
         edit.Click += (_, _) => { if (!_isCustomizing) BeginEdit(); };
@@ -107,8 +112,6 @@ internal sealed class PayrollPage : UserControl
         resetLayout.Click += (_, _) => ResetLayout(customize, resetLayout, layoutStatus);
         _filterFrom.ValueChanged += (_, _) => { if (!_isCustomizing && _filterFrom.Checked) _ = UiGuard.RunAsync(this, "Payroll.Load", LoadAsync); };
         _filterTo.ValueChanged += (_, _) => { if (!_isCustomizing && _filterTo.Checked) _ = UiGuard.RunAsync(this, "Payroll.Load", LoadAsync); };
-        _filterFrom.MouseUp += (_, _) => { if (!_isCustomizing) _ = UiGuard.RunAsync(this, "Payroll.Load", LoadAsync); };
-        _filterTo.MouseUp += (_, _) => { if (!_isCustomizing) _ = UiGuard.RunAsync(this, "Payroll.Load", LoadAsync); };
 
         _grid.Columns.Add("Employee", "الموظف"); _grid.Columns.Add("Shift", "الفترة"); _grid.Columns.Add("Period", "الشهر"); _grid.Columns.Add("Salary", "الراتب الشهري");
         _grid.Columns.Add("Daily", "أجر اليوم"); _grid.Columns.Add("Absences", "أيام الغياب"); _grid.Columns.Add("LateMinutes", "دقائق التأخير"); _grid.Columns.Add("LateDeduction", "خصم التأخير"); _grid.Columns.Add("Prorated", "الراتب حسب مدة العمل"); _grid.Columns.Add("Insurance", "التأمين");
@@ -116,7 +119,7 @@ internal sealed class PayrollPage : UserControl
         _grid.SelectionChanged += (_, _) => SetEmployeeForSelected();
         _employee.SelectedIndexChanged += (_, _) =>
         {
-            if (!_isCustomizing && _editingPayrollId is null && _employee.SelectedItem is EmployeeDto employee)
+            if (!_suppressSelectionEvents && !_isCustomizing && _editingPayrollId is null && _employee.SelectedItem is EmployeeDto employee)
             {
                 var second = _shift.SelectedIndex == 1;
                 _salary.Value = Math.Min(_salary.Maximum, second ? employee.SecondShiftSalary : employee.Salary);
@@ -383,29 +386,46 @@ internal sealed class PayrollPage : UserControl
 
     private async Task LoadAsync()
     {
-        await UiGuard.RunAsync(this, "Payroll.Load", async () =>
+        if (_loadBusy) { _reloadPending = true; _loadVersion++; return; }
+        _loadBusy = true;
+        var version = ++_loadVersion;
+        try
         {
-            await using var scope = _scopes.CreateAsyncScope();
-            var employees = await scope.ServiceProvider.GetRequiredService<IEmployeeService>().GetEmployees();
-            if (employees.IsFailure) { AppDialog.ShowInformation(this, "الرواتب", employees.Error.Description); return; }
-            var selectedId = (_employee.SelectedItem as EmployeeDto)?.Id;
-            _employee.Items.Clear(); foreach (var employee in employees.Value) _employee.Items.Add(employee);
-            _employee.DisplayMember = nameof(EmployeeDto.FullName);
-            if (selectedId.HasValue) _employee.SelectedItem = employees.Value.FirstOrDefault(x => x.Id == selectedId.Value);
-            if (_employee.SelectedIndex < 0 && _employee.Items.Count > 0) _employee.SelectedIndex = 0;
-            var service = scope.ServiceProvider.GetRequiredService<IPayRollRecordService>();
-            var result = await service.GetAllPayrollRecordsAsync();
-            if (result.IsFailure) { AppDialog.ShowInformation(this, "الرواتب", result.Error.Description); return; }
-            _records = result.Value.Where(record =>
-                (!_filterFrom.Checked || record.PeriodEnd >= DateOnly.FromDateTime(_filterFrom.Value)) &&
-                (!_filterTo.Checked || record.PeriodStart <= DateOnly.FromDateTime(_filterTo.Value))).ToArray(); _grid.Rows.Clear();
-            foreach (var record in _records)
+            await UiGuard.RunAsync(this, "Payroll.Load", async () =>
             {
-                var index = _grid.Rows.Add(record.EmployeeName, record.ShiftNumber == 1 ? "الأولى" : "الثانية", $"{record.PeriodStart:dd/MM/yyyy} - {record.PeriodEnd:dd/MM/yyyy}", record.AgreedSalary.ToString("N2"), record.DailySalary.ToString("N2"), record.AbsenceDays, record.LateMinutes, record.LateDeduction.ToString("N2"), record.ProratedSalary.ToString("N2"), record.InsuranceFunds.ToString("N2"), record.Deductions.ToString("N2"), record.Additions.ToString("N2"), record.AdvanceDeduction.ToString("N2"), record.AmountPaid.ToString("N2"), record.IsPaid ? "تم الصرف" : record.IsCalculated ? "جاهز للصرف" : "غير محسوب");
-                _grid.Rows[index].Tag = record.Id;
-            }
-            _filteredTotal.Text = $"إجمالي صافي الرواتب المعروضة: {_records.Sum(x => x.AmountPaid):N2} ج.م";
-        }, "تعذر تحميل بيانات الرواتب.");
+                await using var scope = _scopes.CreateAsyncScope();
+                var employees = await scope.ServiceProvider.GetRequiredService<IEmployeeService>().GetEmployees();
+                if (IsDisposed || version != _loadVersion) return;
+                if (employees.IsFailure) { AppDialog.ShowInformation(this, "الرواتب", employees.Error.Description); return; }
+                var selectedId = (_employee.SelectedItem as EmployeeDto)?.Id;
+                _suppressSelectionEvents = true;
+                try
+                {
+                    _employee.BeginUpdate(); _employee.Items.Clear(); foreach (var employee in employees.Value) _employee.Items.Add(employee);
+                    _employee.DisplayMember = nameof(EmployeeDto.FullName);
+                    if (selectedId.HasValue) _employee.SelectedItem = employees.Value.FirstOrDefault(x => x.Id == selectedId.Value);
+                    if (_employee.SelectedIndex < 0 && _employee.Items.Count > 0) _employee.SelectedIndex = 0;
+                }
+                finally { _employee.EndUpdate(); _suppressSelectionEvents = false; }
+                var result = await scope.ServiceProvider.GetRequiredService<IPayRollRecordService>().GetAllPayrollRecordsAsync();
+                if (IsDisposed || version != _loadVersion) return;
+                if (result.IsFailure) { AppDialog.ShowInformation(this, "الرواتب", result.Error.Description); return; }
+                _records = result.Value.Where(record =>
+                    (!_filterFrom.Checked || record.PeriodEnd >= DateOnly.FromDateTime(_filterFrom.Value)) &&
+                    (!_filterTo.Checked || record.PeriodStart <= DateOnly.FromDateTime(_filterTo.Value))).ToArray(); _grid.Rows.Clear();
+                foreach (var record in _records)
+                {
+                    var index = _grid.Rows.Add(record.EmployeeName, record.ShiftNumber == 1 ? "الأولى" : "الثانية", $"{record.PeriodStart:dd/MM/yyyy} - {record.PeriodEnd:dd/MM/yyyy}", record.AgreedSalary.ToString("N2"), record.DailySalary.ToString("N2"), record.AbsenceDays, record.LateMinutes, record.LateDeduction.ToString("N2"), record.ProratedSalary.ToString("N2"), record.InsuranceFunds.ToString("N2"), record.Deductions.ToString("N2"), record.Additions.ToString("N2"), record.AdvanceDeduction.ToString("N2"), record.AmountPaid.ToString("N2"), record.IsPaid ? "تم الصرف" : record.IsCalculated ? "جاهز للصرف" : "غير محسوب");
+                    _grid.Rows[index].Tag = record.Id;
+                }
+                _filteredTotal.Text = $"إجمالي صافي الرواتب المعروضة: {_records.Sum(x => x.AmountPaid):N2} ج.م";
+            }, "تعذر تحميل بيانات الرواتب.");
+        }
+        finally
+        {
+            _loadBusy = false;
+            if (_reloadPending && !IsDisposed) { _reloadPending = false; _ = UiGuard.RunAsync(this, "Payroll.ReloadPending", LoadAsync); }
+        }
     }
 
     private async Task ExportAsync()

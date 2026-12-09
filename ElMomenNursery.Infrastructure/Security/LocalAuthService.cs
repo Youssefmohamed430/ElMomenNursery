@@ -31,8 +31,8 @@ public sealed class LocalAuthService(NurseryDbContext db, ISessionManager sessio
         if (username.Length == 0 || string.IsNullOrEmpty(password)) return CommonErrors.InvalidCredentials;
 
         var normalized = username.ToUpperInvariant();
-        var user = await db.UserAccounts.Include(x => x.Role).Include(x => x.UserRoles).ThenInclude(x => x.Role)
-            .ThenInclude(x => x.RolePermissions).ThenInclude(x => x.Permission)
+        var user = await db.UserAccounts.Include(x => x.Role).ThenInclude(x => x.RolePermissions).ThenInclude(x => x.Permission)
+            .Include(x => x.UserRoles).ThenInclude(x => x.Role).ThenInclude(x => x.RolePermissions).ThenInclude(x => x.Permission)
             .AsSplitQuery()
             .FirstOrDefaultAsync(x => x.UsernameNormalized == normalized, cancellationToken);
         if (user is null)
@@ -79,7 +79,6 @@ public sealed class LocalAuthService(NurseryDbContext db, ISessionManager sessio
         var roles = user.UserRoles.Select(x => x.Role).Append(user.Role).DistinctBy(x => x.Id).ToArray();
         var permissionCodes = roles.SelectMany(x => x.RolePermissions).Select(x => x.Permission.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var roleNames = roles.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (roleNames.Contains("Admin")) permissionCodes.UnionWith(AuthSeed.PermissionCodes);
         var sessionData = new UserSessionMapping(user.Id, user.Username,
             string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName,
             user.EmployeeId, roleNames, permissionCodes, DateTimeOffset.UtcNow);

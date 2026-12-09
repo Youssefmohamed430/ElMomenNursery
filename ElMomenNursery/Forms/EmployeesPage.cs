@@ -64,6 +64,8 @@ internal sealed class EmployeesPage : UserControl
 
         List<EmployeeDto> employees = [];
         var employeeLoadInProgress = false;
+        var employeeReloadPending = false;
+        var employeeLoadVersion = 0;
         var showingDeleted = false;
         search.TextChanged += (_, _) => RenderEmployees();
         addButton.Click += (_, _) => RunSafeEvent(async () =>
@@ -156,17 +158,19 @@ internal sealed class EmployeesPage : UserControl
         page.Controls.AddRange([filters, toolbar, resultCount, grid]);
         page.Resize += (_, _) => LayoutEmployeesPage();
         LayoutEmployeesPage();
-        _ = RunSafeAsync(LoadEmployeesAsync, "Load employees");
+        Load += (_, _) => _ = RunSafeAsync(LoadEmployeesAsync, "Load employees");
         return page;
 
         async Task LoadEmployeesAsync()
         {
             if (employeeLoadInProgress)
             {
-                _log.Debug("Skipped employee load because another load is in progress");
+                employeeReloadPending = true;
+                employeeLoadVersion++;
                 return;
             }
             employeeLoadInProgress = true;
+            var version = ++employeeLoadVersion;
             try
             {
                 Result<IReadOnlyList<EmployeeDto>> loadedResult;
@@ -177,7 +181,7 @@ internal sealed class EmployeesPage : UserControl
                         ? await service.GetDeletedEmployees()
                         : await service.GetEmployees();
                 }
-                if (page.IsDisposed || grid.IsDisposed || resultCount.IsDisposed)
+                if (page.IsDisposed || grid.IsDisposed || resultCount.IsDisposed || version != employeeLoadVersion)
                 {
                     _log.Debug("Employee load cancelled: page disposed");
                     return;
@@ -201,6 +205,11 @@ internal sealed class EmployeesPage : UserControl
             finally
             {
                 employeeLoadInProgress = false;
+                if (employeeReloadPending && !page.IsDisposed)
+                {
+                    employeeReloadPending = false;
+                    _ = RunSafeAsync(LoadEmployeesAsync, "Reload employees after pending change");
+                }
             }
         }
 

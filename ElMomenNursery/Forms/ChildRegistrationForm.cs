@@ -66,7 +66,7 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
         actions.Controls.AddRange([cancel, save]); table.RowStyles.Add(new RowStyle(SizeType.Absolute, 52)); table.Controls.Add(actions, 1, table.RowCount - 1); Controls.Add(table); CancelButton = cancel;
         _addSubscription.CheckedChanged += (_, _) => SetSubscriptionFields(_addSubscription.Checked);
         save.Click += async (_, _) => await SaveAsync();
-        Shown += async (_, _) => await LoadClassroomsAsync(canManageClasses);
+        Shown += (_, _) => _ = UiGuard.RunAsync(this, "ChildRegistration.LoadClassrooms", () => LoadClassroomsAsync(canManageClasses));
 
         void Add(string label, Control input)
         {

@@ -16,6 +16,7 @@ public sealed class ActionToolbar : Panel
     private readonly HScrollBar _horizontalScroll = new() { Visible = false, RightToLeft = RightToLeft.Yes };
     private int _contentWidth;
     private int _scrollValue;
+    private int _layoutWidth;
 
     public ActionToolbar()
     {
@@ -52,6 +53,8 @@ public sealed class ActionToolbar : Panel
     /// <summary>Arranges all actions in one right-to-left row and enables horizontal scrolling when needed.</summary>
     public int ArrangeItems(int width)
     {
+        _layoutWidth = Math.Max(0, width);
+        width = _layoutWidth;
         var visible = _items.Where(item => item.Visible).ToArray();
         var widths = visible.Select(item => item.Width > 0 ? Math.Max(item.Width, item.PreferredSize.Width) : item.PreferredSize.Width).ToArray();
         _contentWidth = widths.Sum() + Math.Max(0, visible.Length - 1) * ItemSpacing;
@@ -86,7 +89,7 @@ public sealed class ActionToolbar : Panel
 
     private void PositionItems(IReadOnlyList<Control> visible, IReadOnlyList<int> widths)
     {
-        var x = Math.Max(_contentWidth, ClientSize.Width) - _scrollValue;
+        var x = Math.Max(_contentWidth, _layoutWidth) - _scrollValue;
         for (var i = 0; i < visible.Count; i++)
         {
             x -= widths[i];
@@ -99,5 +102,11 @@ public sealed class ActionToolbar : Panel
     {
         base.OnVisibleChanged(e);
         if (Visible && Width > 0) ArrangeItems(Width);
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (_items.Count > 0 && ClientSize.Width > 0) ArrangeItems(ClientSize.Width);
     }
 }

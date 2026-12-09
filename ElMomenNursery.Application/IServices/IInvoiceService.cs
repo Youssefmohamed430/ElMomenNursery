@@ -12,4 +12,5 @@ public interface IInvoiceService
     Task<Result<IReadOnlyList<ChildLookupDto>>> GetInvoiceChildrenAsync(CancellationToken cancellationToken = default);
     Task<Result<IReadOnlyList<InventoryItemDto>>> BrowseAvailableItemsAsync(Guid? categoryId, string? searchText, CancellationToken cancellationToken = default);
     Task<Result<InvoiceReceiptDto>> CreateInvoiceAsync(CreateInvoiceDto dto, CancellationToken cancellationToken = default);
+    Task<Result> ReturnInvoiceAsync(Guid invoiceId, string reason, CancellationToken cancellationToken = default);
 }

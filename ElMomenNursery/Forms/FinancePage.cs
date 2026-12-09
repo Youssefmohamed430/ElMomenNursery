@@ -3,6 +3,7 @@ using System.Globalization;
 using ElMomenNursery.Application.DTOs;
 using ElMomenNursery.Application.IServices;
 using ElMomenNursery.Controls;
+using ElMomenNursery.Domain.Enums;
 using ElMomenNursery.Styling;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -83,7 +84,7 @@ public sealed class FinancePage : UserControl
 
         WireEvents();
 
-        Load += async (_, _) => { await LoadFinanceFilterOptionsAsync(); await LoadDataAsync(); };
+        Load += (_, _) => _ = UiGuard.RunAsync(this, "Finance.InitialLoad", async () => { await LoadFinanceFilterOptionsAsync(); await LoadDataAsync(); });
     }
 
     private Control BuildLayout()
@@ -285,13 +286,15 @@ public sealed class FinancePage : UserControl
         _deleteIncomeBtn.Enabled = false;
 
         var canManageIncome = _session?.HasPermission("Finance.ManageIncome") == true;
+        var canEditPayments = _session?.HasPermission("Payments.Edit") == true;
+        var canManageInventory = _session?.HasPermission("Inventory.Manage") == true;
         _addIncomeBtn.Visible = canManageIncome;
         _addHostingBtn.Visible = canManageIncome;
         _addHostingBtn.MinimumSize = new Size(190, 38);
         _addHostingBtn.AccessibleDescription = "يسجل اسم الطفل المستضاف والمبلغ والتاريخ ضمن المقبوضات.";
         _incomeTips.SetToolTip(_addHostingBtn, "تسجيل اسم الطفل المستضاف والمبلغ وتاريخ التحصيل ضمن المقبوضات.");
-        _editIncomeBtn.Visible = canManageIncome && CanViewSummary;
-        _deleteIncomeBtn.Visible = canManageIncome && CanViewSummary;
+        _editIncomeBtn.Visible = canManageIncome;
+        _deleteIncomeBtn.Visible = canManageIncome || canEditPayments || canManageInventory;
         _exportIncomeBtn.Visible = _session?.HasPermission("Finance.Export") == true;
 
         actionBar.Controls.AddRange([_addIncomeBtn, _addHostingBtn, _editIncomeBtn, _deleteIncomeBtn, _exportIncomeBtn]);
@@ -332,8 +335,8 @@ public sealed class FinancePage : UserControl
 
         var canManageExpense = _session?.HasPermission("Finance.ManageExpenses") == true || _session?.HasPermission("Expenses.Manage") == true;
         _addExpenseBtn.Visible = canManageExpense;
-        _editExpenseBtn.Visible = canManageExpense && CanViewSummary;
-        _deleteExpenseBtn.Visible = canManageExpense && CanViewSummary;
+        _editExpenseBtn.Visible = canManageExpense;
+        _deleteExpenseBtn.Visible = canManageExpense;
         _exportExpenseBtn.Visible = _session?.HasPermission("Finance.Export") == true;
 
         actionBar.Controls.AddRange([_addExpenseBtn, _editExpenseBtn, _deleteExpenseBtn, _exportExpenseBtn]);
@@ -420,7 +423,26 @@ public sealed class FinancePage : UserControl
         _deleteIncomeBtn.Click += async (_, _) =>
         {
             var selected = SelectedIncome();
-            if (selected is null || !selected.IsEditable) return;
+            if (selected is null) return;
+            if (selected.Type == FinanceTransactionType.InventorySale)
+            {
+                using var prompt = new ResponsiveForm { Text = "سبب الإعادة", Width = 430, Height = 170, StartPosition = FormStartPosition.CenterParent, RightToLeft = RightToLeft.Yes, RightToLeftLayout = true };
+                var reason = new TextBox { Left = 20, Top = 20, Width = 370 };
+                var confirm = new Button { Text = "متابعة", Left = 250, Top = 65, Width = 140, DialogResult = DialogResult.OK };
+                var cancel = new Button { Text = "رجوع", Left = 140, Top = 65, Width = 90, DialogResult = DialogResult.Cancel };
+                prompt.Controls.AddRange([reason, confirm, cancel]); prompt.AcceptButton = confirm; prompt.CancelButton = cancel;
+                if (prompt.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(reason.Text)) return;
+                if (!AppDialog.Confirm(this, "تأكيد الإعادة", $"سيتم استبعاد مبلغ {selected.Amount:N2} ج.م من ماليات يوم {selected.Date:dd/MM/yyyy} وإعادة الكميات للمخزون. هل تريد المتابعة؟")) return;
+                if (_scopes is null) return;
+                await UiGuard.RunAsync(this, "Finance.ReturnInventoryInvoice", async () =>
+                {
+                    await using var scope = _scopes.CreateAsyncScope();
+                    var result = await scope.ServiceProvider.GetRequiredService<IInvoiceService>().ReturnInvoiceAsync(selected.Id, reason.Text);
+                    if (ResultPresenter.Present(this, "إعادة فاتورة البيع", result)) await LoadDataAsync();
+                }, "تعذرت إعادة الفاتورة.");
+                return;
+            }
+            if (!selected.IsEditable) return;
             if (selected.TypeLabel == "دفعة اشتراك")
             {
                 using var prompt = new ResponsiveForm { Text = "سبب إلغاء الدفعة", Width = 430, Height = 170, StartPosition = FormStartPosition.CenterParent, RightToLeft = RightToLeft.Yes, RightToLeftLayout = true };
@@ -564,7 +586,7 @@ public sealed class FinancePage : UserControl
                 .Concat(incomes.IsSuccess ? incomes.Value.Select(x => x.Name) : []).Distinct().ToArray();
             _typeFilter.Items.Clear(); _typeFilter.Items.AddRange(names.Cast<object>().ToArray()); _typeFilter.SelectedItem = names.Contains(selected) ? selected : "كل الأنواع";
         }
-        catch { }
+        catch (Exception exception) { Serilog.Log.ForContext<FinancePage>().Warning(exception, "Finance filter lookups could not be loaded; fallback labels remain available"); }
     }
 
     private void RenderFilteredSummary(FinanceSummaryDto original)
@@ -687,8 +709,16 @@ public sealed class FinancePage : UserControl
     {
         var row = SelectedIncome();
         var canManage = _session?.HasPermission("Finance.ManageIncome") == true;
+        var canEditPayments = _session?.HasPermission("Payments.Edit") == true;
+        var canManageInventory = _session?.HasPermission("Inventory.Manage") == true;
         _editIncomeBtn.Enabled = canManage && row is { TypeLabel: "إيراد يدوي", IsEditable: true };
-        _deleteIncomeBtn.Enabled = canManage && row is { IsEditable: true };
+        _deleteIncomeBtn.Text = row?.Type == FinanceTransactionType.InventorySale ? "إعادة للمخزن" : "حذف";
+        _deleteIncomeBtn.Enabled = row is not null && (row.Type switch
+        {
+            FinanceTransactionType.InventorySale => canManage || canEditPayments || canManageInventory,
+            FinanceTransactionType.SubscriptionPayment => canManage || canEditPayments,
+            _ => canManage && row.IsEditable
+        });
     }
 
     private void UpdateExpenseActions()

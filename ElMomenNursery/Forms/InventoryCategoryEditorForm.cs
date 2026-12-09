@@ -58,7 +58,7 @@ public sealed class InventoryCategoryEditorForm : ResponsiveForm
             _active.Checked = category.IsActive;
         }
 
-        if (_scopes is not null) _ = LoadParentOptionsAsync();
+        if (_scopes is not null) Shown += (_, _) => _ = UiGuard.RunAsync(this, "InventoryCategoryEditor.LoadParents", LoadParentOptionsAsync);
     }
 
     private static void AddField(TableLayoutPanel table, string label, Control control, int row, int height)

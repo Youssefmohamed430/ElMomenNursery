@@ -18,7 +18,7 @@ public sealed class SubscriptionService : ISubscriptionService
 
     public async Task<Result<IReadOnlyList<SubscriptionDto>>> GetSubscriptionsAsync(SubscriptionFilter filter, CancellationToken ct = default)
     {
-        if (!Allowed("Subscriptions.View")) return SubscriptionErrors.PermissionDenied;
+        if (!permissions.HasAnyPermission("Subscriptions.View", "Payments.View")) return SubscriptionErrors.PermissionDenied;
         IQueryable<Subscription> q = unitOfWork.Repository<Subscription>().Query().Include(x => x.Child);
         if (filter.ClassroomId is Guid classroomId)
         {
@@ -48,7 +48,7 @@ public sealed class SubscriptionService : ISubscriptionService
 
     public async Task<Result<IReadOnlyList<ClassroomFilterOptionDto>>> GetClassroomsForFilterAsync(CancellationToken cancellationToken = default)
     {
-        if (!Allowed("Subscriptions.View")) return SubscriptionErrors.PermissionDenied;
+        if (!permissions.HasAnyPermission("Subscriptions.View", "Payments.View")) return SubscriptionErrors.PermissionDenied;
         var rows = await unitOfWork.Repository<Classroom>().Query()
             .Where(x => x.IsActive).OrderBy(x => x.Name)
             .Select(x => new ClassroomFilterOptionDto(x.Id, x.Name)).ToListAsync(cancellationToken);
@@ -91,6 +91,15 @@ public sealed class SubscriptionService : ISubscriptionService
         return Result.Success<IReadOnlyList<ChildLookupDto>>(rows);
     }
 
+    public async Task<Result<IReadOnlyList<ChildSubscriptionStatusDto>>> GetLatestSubscriptionStatusesAsync(CancellationToken ct = default)
+    {
+        var rows = await unitOfWork.Repository<Subscription>().Query()
+            .OrderBy(x => x.PeriodStart)
+            .Select(x => new ChildSubscriptionStatusDto(x.ChildId, x.PeriodStart, x.Status))
+            .ToListAsync(ct);
+        return Result.Success<IReadOnlyList<ChildSubscriptionStatusDto>>(rows);
+    }
+
     public async Task<Result<SubscriptionDto>> CreateSubscriptionAsync(CreateSubscriptionDto dto, CancellationToken ct = default)
     {
         if (!Allowed("Subscriptions.Manage")) return SubscriptionErrors.PermissionDenied;
@@ -98,6 +107,9 @@ public sealed class SubscriptionService : ISubscriptionService
         if (dto.InitialPayment is not null && !Allowed("Payments.Create")) return SubscriptionErrors.PermissionDenied;
 
         if (dto.PeriodStart == default || dto.PeriodEnd < dto.PeriodStart) return SubscriptionErrors.InvalidPeriod;
+
+        if (dto.StatusOverride is not null and not (SubscriptionStatus.Cancelled or SubscriptionStatus.Waived))
+            return SubscriptionErrors.InvalidStatusTransition;
 
         var child = await unitOfWork.Repository<Child>().FirstOrDefaultAsync(x => x.Id == dto.ChildId, asNoTracking: false, includeProperties: ["Attendances"] ,cancellationToken: ct);
 
@@ -157,19 +169,44 @@ public sealed class SubscriptionService : ISubscriptionService
     public async Task<Result<SubscriptionDto>> UpdateSubscriptionAsync(Guid id, UpdateSubscriptionDto dto, CancellationToken ct = default)
     {
         if (!Allowed("Subscriptions.Manage")) return SubscriptionErrors.PermissionDenied;
+
         if (string.IsNullOrWhiteSpace(dto.Reason)) return SubscriptionErrors.ReasonRequired;
+
         if (dto.PeriodStart == default || dto.PeriodEnd < dto.PeriodStart || dto.AmountDue < 0) return dto.AmountDue < 0 ? SubscriptionErrors.InvalidAmount : SubscriptionErrors.InvalidPeriod;
+
         var item = await GetTrackedSubscription(id, true, ct); if (item is null) return SubscriptionErrors.NotFound;
+
         var paid = await PaidAsync(id, ct);
-        var requestedAmount = dto.StatusOverride == SubscriptionStatus.Waived ? 0m : dto.AmountDue;
+        var currentStatus = item.Status;
+        var targetStatus = dto.StatusOverride;
+        if (targetStatus is SubscriptionStatus.Paid or SubscriptionStatus.PartiallyPaid)
+            return SubscriptionErrors.InvalidStatusTransition;
+
+        if (targetStatus is SubscriptionStatus.Waived && currentStatus is not (SubscriptionStatus.Pending or SubscriptionStatus.Waived))
+            return SubscriptionErrors.InvalidStatusTransition;
+        if (targetStatus is SubscriptionStatus.Cancelled && currentStatus is not (SubscriptionStatus.Pending or SubscriptionStatus.Cancelled))
+            return SubscriptionErrors.InvalidStatusTransition;
+        if (targetStatus is SubscriptionStatus.Pending && currentStatus is not (SubscriptionStatus.Pending or SubscriptionStatus.Cancelled))
+            return SubscriptionErrors.InvalidStatusTransition;
+
+        if (currentStatus == SubscriptionStatus.Cancelled && targetStatus == SubscriptionStatus.Pending && paid > 0)
+            return SubscriptionErrors.InvalidStatusTransition;
+
+        var requestedAmount = targetStatus == SubscriptionStatus.Waived || currentStatus == SubscriptionStatus.Waived && targetStatus is null
+            ? 0m : dto.AmountDue;
+
         if (requestedAmount < paid) return SubscriptionErrors.AmountBelowPaid;
-        if (dto.StatusOverride is SubscriptionStatus.Cancelled or SubscriptionStatus.Waived && string.IsNullOrWhiteSpace(dto.Reason)) return SubscriptionErrors.ReasonRequired;
+
         var before = SubscriptionValues(item, paid);
         item.PeriodStart = dto.PeriodStart; item.PeriodEnd = dto.PeriodEnd;
         item.AmountDue = requestedAmount; item.Notes = Clean(dto.Notes);
-        if (dto.StatusOverride is SubscriptionStatus.Cancelled or SubscriptionStatus.Waived) item.Status = dto.StatusOverride.Value;
-        else if (item.Status is not (SubscriptionStatus.Cancelled or SubscriptionStatus.Waived)) item.Status = ComputeStatus(requestedAmount, paid);
+
+        if (targetStatus is SubscriptionStatus.Cancelled or SubscriptionStatus.Waived) item.Status = targetStatus.Value;
+        else if (targetStatus == SubscriptionStatus.Pending) item.Status = SubscriptionStatus.Pending;
+        else if (currentStatus is not (SubscriptionStatus.Cancelled or SubscriptionStatus.Waived)) item.Status = ComputeStatus(requestedAmount, paid);
+
         await Audit("Subscription.Updated", id, before, SubscriptionValues(item, paid), dto.Reason, ct);
+
         var saveError = await SaveChangesErrorAsync(ct);
         if (saveError is not null) return saveError;
         return Result.Success(ToDto(item, paid), "تم تحديث الاشتراك.");

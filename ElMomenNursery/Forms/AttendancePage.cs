@@ -48,6 +48,7 @@ internal sealed class ChildAttendancePage : UserControl
     private Dictionary<Guid, ChildRowHighlight> _childHighlights = [];
     private readonly HashSet<Guid> _checkedChildren = [];
     private int _loadVersion;
+    private bool _loadingClassrooms;
 
     public ChildAttendancePage(IServiceScopeFactory scopes, UserSession session, IExcelExportService excelExportService)
     {
@@ -104,7 +105,7 @@ internal sealed class ChildAttendancePage : UserControl
             _grid.SetBounds(margin, _summary.Bottom + 4, width, Math.Max(120, ClientSize.Height - _summary.Bottom - margin));
         }
 
-        _date.ValueChanged += async (_, _) => await LoadAsync(); _classroom.SelectedIndexChanged += async (_, _) => await LoadAsync();
+        _date.ValueChanged += async (_, _) => await LoadAsync(); _classroom.SelectedIndexChanged += async (_, _) => { if (!_loadingClassrooms) await LoadAsync(); };
         _search.Input.TextChanged += (_, _) => Render(); _status.SelectedIndexChanged += (_, _) => Render(); _refresh.Click += async (_, _) => await LoadAsync();
         _present.Click += async (_, _) => await RecordAsync(AttendanceStatus.Present);
         _absent.Click += async (_, _) => await RecordAsync(AttendanceStatus.Absent);
@@ -156,9 +157,11 @@ internal sealed class ChildAttendancePage : UserControl
             var result = await service.GetClassroomsForFilterAsync();
             if (IsDisposed) return;
             if (result.IsFailure) { ShowError(result.Error.Description); return; }
+            _loadingClassrooms = true;
             _classroom.Items.Clear(); _classroom.Items.Add(new ClassroomFilterOptionDto(Guid.Empty, "كل الفصول"));
             foreach (var value in result.Value) _classroom.Items.Add(value);
             _classroom.SelectedIndex = 0;
+            _loadingClassrooms = false;
         }, "تعذر تحميل قائمة الفصول.");
     }
 

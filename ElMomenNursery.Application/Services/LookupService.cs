@@ -9,7 +9,6 @@ public sealed class LookupService(IUnitOfWork uow, IPermissionService permission
 {
     public async Task<Result<IReadOnlyList<LookupItemDto>>> GetAsync(string category, bool includeInactive = false, CancellationToken cancellationToken = default)
     {
-        if (!permissions.HasPermission("Lookups.View")) return new Error("Lookups.PermissionDenied", "لا تملك صلاحية عرض القوائم.");
         var rows = await uow.Repository<LookupItem>().ListAsync(x => x.Category == category && (includeInactive || x.IsActive), cancellationToken: cancellationToken);
         return Result.Success<IReadOnlyList<LookupItemDto>>(rows.OrderBy(x => x.SortOrder).ThenBy(x => x.Name).Select(ToDto).ToArray());
     }

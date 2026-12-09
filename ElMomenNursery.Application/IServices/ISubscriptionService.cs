@@ -10,6 +10,7 @@ public interface ISubscriptionService
     Task<Result<SubscriptionDto>> GetSubscriptionByIdAsync(Guid id, CancellationToken cancellationToken = default);
     Task<Result<IReadOnlyList<SubscriptionDto>>> GetSubscriptionsForChildAsync(Guid childId, CancellationToken cancellationToken = default);
     Task<Result<IReadOnlyList<ChildLookupDto>>> GetChildLookupAsync(string? search, CancellationToken cancellationToken = default);
+    Task<Result<IReadOnlyList<ChildSubscriptionStatusDto>>> GetLatestSubscriptionStatusesAsync(CancellationToken cancellationToken = default);
     Task<Result<SubscriptionDto>> CreateSubscriptionAsync(CreateSubscriptionDto dto, CancellationToken cancellationToken = default);
     Task<Result<SubscriptionDto>> UpdateSubscriptionAsync(Guid id, UpdateSubscriptionDto dto, CancellationToken cancellationToken = default);
     Task<Result> CancelSubscriptionAsync(Guid id, string reason, CancellationToken cancellationToken = default);

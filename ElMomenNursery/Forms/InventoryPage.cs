@@ -18,6 +18,7 @@ public sealed class InventoryPage : UserControl
     private readonly IExcelExportService? _excel;
     private Func<Task>? _refreshItems;
     private Func<Task>? _refreshCategories;
+    private Func<Task>? _loadLookups;
     private TabControl? _tabs;
     private int _categoryLoadVersion;
 
@@ -27,6 +28,12 @@ public sealed class InventoryPage : UserControl
         _scopes = scopes; _session = session; _excel = excel;
         Dock = DockStyle.Fill; RightToLeft = RightToLeft.Yes; BackColor = BrandPalette.AppBackground;
         Controls.Add(BuildContent());
+        Load += (_, _) => _ = UiGuard.RunAsync(this, "Inventory.InitialLoad", async () =>
+        {
+            if (_loadLookups is not null) await _loadLookups();
+            if (_refreshItems is not null) await _refreshItems();
+            if (_refreshCategories is not null) await _refreshCategories();
+        });
     }
 
     private Control BuildContent()
@@ -53,6 +60,7 @@ public sealed class InventoryPage : UserControl
         var lowStock = CreateActionButton("الأصناف منخفضة المخزون");
         var exportStock = CreateActionButton("تصدير جرد المخزون");
         var salesReport = CreateActionButton("تقرير مبيعات المنتجات");
+        var invoiceHistory = CreateActionButton("سجل فواتير المبيعات");
         var count = CountLabel(); var grid = CreateGrid(["الصنف", "الفئة", "الكمية (قطعة)", "سعر الوحدة", "الحالة"]);
         var items = new List<InventoryItemDto>(); var showingDeleted = false; var busy = false; var loadVersion = 0; var reloadPending = false;
         _refreshItems = LoadItems;
@@ -61,6 +69,7 @@ public sealed class InventoryPage : UserControl
         deleted.Visible = _session?.HasPermission("Inventory.Restore") == true; restore.Visible = false;
         export.Visible = _session?.HasPermission("Inventory.Export") == true;
         exportStock.Visible = salesReport.Visible = export.Visible;
+        invoiceHistory.Visible = _session?.HasPermission("Payments.View") == true || canManage || _session?.HasPermission("Finance.ManageIncome") == true;
         category.Width = 180; status.Width = 130; min.Width = max.Width = 100;
         var filters = new FilterCard { Name = "inventory.items.filters" };
         filters.AddField("inventory.items.search", "اسم الصنف", search, 2);
@@ -70,7 +79,7 @@ public sealed class InventoryPage : UserControl
         filters.AddField("inventory.items.max", "أعلى سعر", max);
         filters.AddActions(apply, clear);
         var actions = new ActionToolbar { Name = "inventory.items.actions" };
-        actions.Add(add, edit, toggle, delete, lowStock, deleted, restore, exportStock, salesReport, export);
+        actions.Add(add, edit, toggle, delete, lowStock, deleted, restore, exportStock, salesReport, invoiceHistory, export);
         actions.ArrangeItems(Math.Max(240, root.ClientSize.Width - root.Padding.Horizontal));
         count.Dock = DockStyle.None; count.Height = 30; grid.Dock = DockStyle.None;
         root.Controls.Add(grid); root.Controls.Add(count); root.Controls.Add(actions); root.Controls.Add(filters);
@@ -94,31 +103,34 @@ public sealed class InventoryPage : UserControl
         }, "تعذر تحميل الأصناف منخفضة المخزون.");
         search.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await LoadItems(); } };
         add.Click += async (_, _) => { using var form = new InventoryItemEditorForm(_scopes); if (form.ShowDialog(this) == DialogResult.OK) await LoadItems(); };
-        edit.Click += async (_, _) => await EditSelected(); grid.CellDoubleClick += async (_, _) => await EditSelected();
+        edit.Click += async (_, _) => await EditSelected(); grid.CellDoubleClick += async (_, _) => { if (canManage && !showingDeleted) await EditSelected(); };
         toggle.Click += async (_, _) => await ToggleItem(); delete.Click += async (_, _) => await DeleteItem();
-        deleted.Click += async (_, _) => { showingDeleted = !showingDeleted; loadVersion++; deleted.Text = showingDeleted ? "عرض الأصناف" : "عرض المحذوفات"; restore.Visible = showingDeleted && _session?.HasPermission("Inventory.Restore") == true; add.Visible = edit.Visible = toggle.Visible = delete.Visible = !showingDeleted && canManage; export.Visible = !showingDeleted && _session?.HasPermission("Inventory.Export") == true; filters.Enabled = !showingDeleted; await LoadItems(); };
+        deleted.Click += async (_, _) => { showingDeleted = !showingDeleted; loadVersion++; deleted.Text = showingDeleted ? "عرض الأصناف" : "عرض المحذوفات"; restore.Visible = showingDeleted && _session?.HasPermission("Inventory.Restore") == true; add.Visible = edit.Visible = toggle.Visible = delete.Visible = !showingDeleted && canManage; export.Visible = !showingDeleted && _session?.HasPermission("Inventory.Export") == true; filters.Enabled = !showingDeleted; LayoutItems(); await LoadItems(); };
         restore.Click += async (_, _) => await RestoreItem();
         export.Click += async (_, _) => await GridExcelExport.SaveAsync(this, grid, _excel!, "تصدير الأصناف", "الأصناف");
         exportStock.Click += async (_, _) => await ExportAllStockAsync();
         salesReport.Click += (_, _) => { using var form = new InventorySalesReportForm(_scopes!, _excel!); form.ShowDialog(this); };
-        if (_scopes is not null) _ = UiGuard.RunAsync(this, "Inventory.LoadLookups", LoadLookups);
-        if (_scopes is not null) _ = UiGuard.RunAsync(this, "Inventory.LoadItems", LoadItems);
+        invoiceHistory.Click += (_, _) =>
+        {
+            using var form = new InvoiceHistoryForm(_scopes!, _session);
+            form.ShowDialog(this);
+            if (!IsDisposed) _ = UiGuard.RunAsync(this, "Inventory.RefreshAfterInvoiceHistory", LoadItems);
+        };
+        _loadLookups = LoadLookups;
 
         async Task LoadLookups()
         {
-            await UiGuard.RunAsync(this, "Inventory.LoadLookups", async () =>
-            {
-                await using var scope = _scopes!.CreateAsyncScope();
-                var result = await scope.ServiceProvider.GetRequiredService<IInventoryCategoryService>().GetCategoryLookupAsync(false);
-                if (IsDisposed || category.IsDisposed || result.IsFailure) return;
-                category.Items.Clear(); category.Items.Add("كل الفئات");
-                foreach (var option in result.Value) category.Items.Add(new CategoryChoice(option.Id, option.Name));
-                category.SelectedIndex = 0;
-            }, "تعذر تحميل فئات المخزن.");
+            await using var scope = _scopes!.CreateAsyncScope();
+            var result = await scope.ServiceProvider.GetRequiredService<IInventoryCategoryService>().GetCategoryLookupAsync(false);
+            if (IsDisposed || category.IsDisposed) return;
+            if (result.IsFailure) { ResultPresenter.Present(this, "فئات المخزن", result); return; }
+            category.Items.Clear(); category.Items.Add("كل الفئات");
+            foreach (var option in result.Value) category.Items.Add(new CategoryChoice(option.Id, option.Name));
+            category.SelectedIndex = 0;
         }
         async Task LoadItems()
         {
-            if (_scopes is null) return; if (busy) { reloadPending = true; return; } busy = true; reloadPending = false; var version = ++loadVersion;
+            if (_scopes is null) return; if (busy) { reloadPending = true; loadVersion++; return; } busy = true; reloadPending = false; var version = ++loadVersion;
             try
             {
                 Result<IReadOnlyList<InventoryItemDto>> result;
@@ -140,7 +152,7 @@ public sealed class InventoryPage : UserControl
                 if (result.IsFailure) { ResultPresenter.Present(this, "المخزن", result); return; }
                 items = result.Value.ToList(); Render();
             }
-            catch (Exception ex) { await UiGuard.RunAsync(this, "Inventory.LoadItems", () => Task.FromException(ex), "تعذر تحميل الأصناف. أعد المحاولة."); }
+            catch (Exception ex) { Log.Error(ex, "Inventory items load failed"); if (!IsDisposed) AppDialog.ShowInformation(this, "المخزن", "تعذر تحميل الأصناف. أعد المحاولة."); }
             finally { busy = false; if (reloadPending && !IsDisposed) { reloadPending = false; _ = UiGuard.RunAsync(this, "Inventory.LoadItems", LoadItems); } }
         }
         void Render()
@@ -226,16 +238,14 @@ public sealed class InventoryPage : UserControl
         apply.Click += async (_, _) => await Load(); clear.Click += async (_, _) => { search.Clear(); status.SelectedIndex = 0; await Load(); };
         search.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Load(); } };
         add.Click += async (_, _) => { using var form = new InventoryCategoryEditorForm(_scopes); if (form.ShowDialog(this) == DialogResult.OK) await Load(); };
-        edit.Click += async (_, _) => await Edit(); grid.CellDoubleClick += async (_, _) => await Edit();
+        edit.Click += async (_, _) => await Edit(); grid.CellDoubleClick += async (_, _) => { if (canManage && !showingDeleted) await Edit(); };
         toggle.Click += async (_, _) => await Toggle(); delete.Click += async (_, _) => await Delete();
         deleted.Click += async (_, _) => { showingDeleted = !showingDeleted; _categoryLoadVersion++; deleted.Text = showingDeleted ? "عرض الفئات" : "عرض المحذوفات"; restore.Visible = showingDeleted && _session?.HasPermission("Inventory.Restore") == true; add.Visible = edit.Visible = toggle.Visible = delete.Visible = !showingDeleted && canManage; export.Visible = !showingDeleted && _session?.HasPermission("Inventory.Export") == true; filters.Enabled = !showingDeleted; LayoutCategories(); await Load(); };
         restore.Click += async (_, _) => await Restore();
         export.Click += async (_, _) => await GridExcelExport.SaveAsync(this, grid, _excel!, "تصدير الفئات", "الفئات");
-        if (_scopes is not null) _ = UiGuard.RunAsync(this, "Inventory.LoadCategories", Load);
-
         async Task Load()
         {
-            if (_scopes is null) return; if (busy) { categoryReloadPending = true; return; } busy = true; categoryReloadPending = false; var version = ++_categoryLoadVersion;
+            if (_scopes is null) return; if (busy) { categoryReloadPending = true; _categoryLoadVersion++; return; } busy = true; categoryReloadPending = false; var version = ++_categoryLoadVersion;
             try
             {
                 Result<IReadOnlyList<InventoryCategoryDto>> result;
@@ -253,7 +263,7 @@ public sealed class InventoryPage : UserControl
                 foreach (var row in rows.Where(x => !visited.Contains(x.Id)).OrderBy(x => x.Name, StringComparer.CurrentCulture)) { var idx = grid.Rows.Add("— " + row.Name, row.ParentCategoryName ?? "—", row.Description ?? string.Empty, row.ItemsCount, row.IsActive ? "نشط" : "موقوف"); grid.Rows[idx].Tag = row.Id; }
                 count.Text = $"عدد الفئات: {rows.Count}";
             }
-            catch (Exception ex) { await UiGuard.RunAsync(this, "Inventory.LoadCategories", () => Task.FromException(ex), "تعذر تحميل الفئات. أعد المحاولة."); }
+            catch (Exception ex) { Log.Error(ex, "Inventory categories load failed"); if (!IsDisposed) AppDialog.ShowInformation(this, "المخزن", "تعذر تحميل الفئات. أعد المحاولة."); }
             finally { busy = false; if (categoryReloadPending && !IsDisposed) { categoryReloadPending = false; _ = UiGuard.RunAsync(this, "Inventory.LoadCategories", Load); } }
         }
         InventoryCategoryDto? Selected() => grid.SelectedRows.Count > 0 && grid.SelectedRows[0].Tag is Guid id ? rows.FirstOrDefault(x => x.Id == id) : null;

@@ -12,9 +12,12 @@ public static class AccountMappingConfig
         var config = new TypeAdapterConfig();
 
         config.NewConfig<UserAccount, AccountSummary>()
-            .Map(destination => destination.Roles,
-                source => source.UserRoles.Select(userRole => userRole.Role.Name)
-                    .Append(source.Role.Name).Distinct().ToArray());
+            .MapWith(source => new AccountSummary(source.Id, source.Username, source.FullName, source.IsActive,
+                source.UserRoles.Select(userRole => userRole.Role.Name).Append(source.Role.Name).Distinct().ToArray())
+            {
+                EmployeeId = source.EmployeeId,
+                RoleIds = source.UserRoles.Select(userRole => userRole.RoleId).Append(source.RoleId).Distinct().ToArray()
+            });
 
         config.NewConfig<Role, RoleSummary>()
             .Map(destination => destination.PermissionCodes,

@@ -40,7 +40,8 @@ public sealed class InventoryItemEditorForm : ResponsiveForm
         _save.Click += async (_, _) => await SaveAsync(); footer.Controls.AddRange([_save, cancel]); Controls.Add(fields); Controls.Add(footer);
         AcceptButton = _save; CancelButton = cancel;
         if (item is not null) { _name.Text = item.Name; _price.Value = Math.Clamp(item.UnitPrice, 0m, _price.Maximum); _quantity.Value = Math.Clamp(item.Quantity, 0, int.MaxValue); _active.Checked = item.IsActive; }
-        if (_scopes is not null) LoadCategoriesAsync(); else { _category.Items.Add("معاينة الفئة"); _category.SelectedIndex = 0; }
+        if (_scopes is not null) Shown += (_, _) => _ = UiGuard.RunAsync(this, "InventoryItemEditor.LoadCategories", LoadCategoriesAsync);
+        else { _category.Items.Add("معاينة الفئة"); _category.SelectedIndex = 0; }
     }
 
     private static void AddField(TableLayoutPanel table, string label, Control control, int row)
@@ -50,7 +51,7 @@ public sealed class InventoryItemEditorForm : ResponsiveForm
         control.Dock = DockStyle.Fill; control.Margin = new Padding(8, 10, 8, 10); table.Controls.Add(control, 1, row);
     }
 
-    private async void LoadCategoriesAsync()
+    private async Task LoadCategoriesAsync()
     {
         try
         {

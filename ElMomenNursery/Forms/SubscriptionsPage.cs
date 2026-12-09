@@ -89,7 +89,7 @@ public sealed class SubscriptionsPage : UserControl
         _add.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Add", () => EditAsync(null));
         _edit.Click += (_, _) => { if (Selected() is { } row) _ = UiGuard.RunAsync(this, "Subscriptions.Edit", () => EditAsync(row)); };
         _invoice.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Invoice", async () => { using var form = new CashierInvoiceForm(_scopes); if (form.ShowDialog(FindForm()) == DialogResult.OK) await LoadAsync(); });
-        _invoiceHistory.Click += (_, _) => { using var form = new InvoiceHistoryForm(_scopes); form.ShowDialog(FindForm()); };
+        _invoiceHistory.Click += (_, _) => { using var form = new InvoiceHistoryForm(_scopes, _session); form.ShowDialog(FindForm()); };
         _cancel.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Cancel", CancelAsync);
         _delete.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Delete", DeleteAsync);
         _pay.Click += (_, _) => _ = UiGuard.RunAsync(this, "Subscriptions.Pay", RecordPaymentAsync);
@@ -357,8 +357,19 @@ internal sealed class SubscriptionEditorForm : ResponsiveForm
         _scopes = scopes; _session = session; _item = item; Text = item is null ? "إضافة اشتراك" : "تعديل اشتراك"; Width = 470; Height = 610; StartPosition = FormStartPosition.CenterParent; RightToLeft = RightToLeft.Yes; RightToLeftLayout = true; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false;
         _method.Items.AddRange(["نقدًا", "تحويل بنكي", "أخرى"]); _method.SelectedIndex = 0; _start.Value = DateTime.Today; _end.Value = DateTime.Today.AddMonths(1); _paymentDate.Value = DateTime.Today;
         Shown += async (_, _) => await LookupOptions.LoadAsync(_scopes, _method, "PaymentMethod", ["نقدًا", "تحويل بنكي", "أخرى"]);
-        _statusOverride.Items.AddRange(["تلقائي (حسب المدفوع)", "مستحق", "مدفوع جزئيًا", "مدفوع", "ملغي", "معفى"]); _statusOverride.SelectedIndex = 0;
-        _statusOverride.SelectedIndexChanged += (_, _) => { if (_statusOverride.SelectedIndex == 5 && _item is null) { _due.Value = 0; _initial.Value = 0; } _initial.Enabled = _item is null && _statusOverride.SelectedIndex != 5; };
+        if (item is null)
+        {
+            _statusOverride.Items.AddRange([new StatusOption(null, "تلقائي (حسب المدفوع)"), new StatusOption(SubscriptionStatus.Cancelled, "ملغي"), new StatusOption(SubscriptionStatus.Waived, "معفى")]);
+            _statusOverride.SelectedIndex = 0;
+        }
+        _statusOverride.SelectedIndexChanged += (_, _) =>
+        {
+            var selected = _statusOverride.SelectedItem as StatusOption;
+            var waived = selected?.Value == SubscriptionStatus.Waived;
+            if (waived) { _due.Value = 0; if (_item is null) _initial.Value = 0; }
+            _due.Enabled = !waived && (_item is null || _item.Status is SubscriptionStatus.Pending or SubscriptionStatus.Cancelled);
+            _initial.Enabled = _item is null && !waived;
+        };
         _child.TextUpdate += async (_, _) => { if (!_loadingChildren && _item is null) await SearchChildrenAsync(_child.Text); };
         _child.Enabled = item is null;
         var fields = new List<(string, Control)> { ("الطفل", _child), ("من", _start), ("إلى", _end), ("المستحق", _due), ("حالة الاشتراك", _statusOverride) };
@@ -381,14 +392,31 @@ internal sealed class SubscriptionEditorForm : ResponsiveForm
             foreach (var c in children.Value) _child.Items.Add(c);
             _loadingChildren = false;
             if (_item is null) return;
-            _child.Items.Add(new ChildLookupDto(_item.ChildId, _item.ChildName));
+            if (!_child.Items.Cast<object>().OfType<ChildLookupDto>().Any(x => x.Id == _item.ChildId))
+                _child.Items.Add(new ChildLookupDto(_item.ChildId, _item.ChildName));
             _child.SelectedItem = _child.Items.Cast<object>().OfType<ChildLookupDto>().First(x => x.Id == _item.ChildId);
             _start.Value = _item.PeriodStart.ToDateTime(TimeOnly.MinValue);
             _end.Value = _item.PeriodEnd.ToDateTime(TimeOnly.MinValue);
             _due.Value = _item.AmountDue;
-            _statusOverride.Items.Clear(); _statusOverride.Items.AddRange(["تلقائي (حسب المدفوع)", "ملغي", "معفى"]);
-            _statusOverride.SelectedIndex = _item.Status switch { SubscriptionStatus.Cancelled => 1, SubscriptionStatus.Waived => 2, _ => 0 };
-            _statusOverride.Enabled = true;
+            _statusOverride.Items.Clear();
+            if (_item.Status == SubscriptionStatus.Pending)
+            {
+                _statusOverride.Items.AddRange([new StatusOption(SubscriptionStatus.Pending, "مستحق"), new StatusOption(SubscriptionStatus.Waived, "معفى"), new StatusOption(SubscriptionStatus.Cancelled, "ملغي")]);
+                _statusOverride.Enabled = true;
+            }
+            else if (_item.Status == SubscriptionStatus.Cancelled)
+            {
+                _statusOverride.Items.AddRange([new StatusOption(SubscriptionStatus.Cancelled, "ملغي"), new StatusOption(SubscriptionStatus.Pending, "مستحق")]);
+                _statusOverride.Enabled = true;
+            }
+            else
+            {
+                _statusOverride.Items.Add(new StatusOption(null, StatusName(_item.Status)));
+                _statusOverride.Enabled = false;
+            }
+            var selectedIndex = _item.Status switch { SubscriptionStatus.Pending => 0, SubscriptionStatus.Cancelled => 0, _ => 0 };
+            _statusOverride.SelectedIndex = selectedIndex;
+            _due.Enabled = _item.Status != SubscriptionStatus.Waived;
             _notes.Text = _item.Notes ?? string.Empty;
             _initial.Enabled = _method.Enabled = _reference.Enabled = false;
         }, "تعذر تحميل خيارات الاشتراك.");
@@ -464,7 +492,16 @@ internal sealed class SubscriptionEditorForm : ResponsiveForm
     }
     private PaymentMethod MethodValue() => _method.Text == "نقدًا" ? PaymentMethod.Cash : _method.Text == "تحويل بنكي" ? PaymentMethod.BankTransfer : PaymentMethod.Other;
     private string? PaymentMethodNote() => MethodValue() == PaymentMethod.Other && _method.Text != "أخرى" ? $"طريقة الدفع: {_method.Text}" : null;
-    private SubscriptionStatus? SelectedStatusOverride() => _statusOverride.Text switch { "ملغي" => SubscriptionStatus.Cancelled, "معفى" => SubscriptionStatus.Waived, _ => null };
+    private SubscriptionStatus? SelectedStatusOverride() => (_statusOverride.SelectedItem as StatusOption)?.Value;
+    private static string StatusName(SubscriptionStatus status) => status switch
+    {
+        SubscriptionStatus.Pending => "مستحق", SubscriptionStatus.PartiallyPaid => "مدفوع جزئيًا", SubscriptionStatus.Paid => "مدفوع",
+        SubscriptionStatus.Cancelled => "ملغي", SubscriptionStatus.Waived => "معفى", _ => status.ToString()
+    };
+    private sealed record StatusOption(SubscriptionStatus? Value, string Label)
+    {
+        public override string ToString() => Label;
+    }
     private string? PromptReason() { using var prompt = new ResponsiveForm { Text = "سبب التعديل", Width = 380, Height = 145, StartPosition = FormStartPosition.CenterParent, RightToLeft = RightToLeft.Yes }; var box = new TextBox { Left = 15, Top = 15, Width = 330 }; var ok = new Button { Text = "موافق", DialogResult = DialogResult.OK, Left = 255, Top = 55 }; prompt.Controls.AddRange([box, ok]); prompt.AcceptButton = ok; return prompt.ShowDialog(this) == DialogResult.OK ? box.Text : null; }
     private void ShowError(string message) => AppDialog.ShowInformation(this, "الاشتراكات والمدفوعات", message);
 }

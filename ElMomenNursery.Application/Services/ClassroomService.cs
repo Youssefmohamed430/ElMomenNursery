@@ -5,7 +5,7 @@ public sealed class ClassroomService(IUnitOfWork unitOfWork, IPermissionService 
 {
     public async Task<Result<IReadOnlyList<ClassroomDto>>> GetClassroomsAsync(CancellationToken cancellationToken = default)
     {
-        if (!Allowed()) return ClassroomErrors.PermissionDenied;
+        if (!AllowedRead()) return ClassroomErrors.PermissionDenied;
         var rooms = await unitOfWork.Repository<Classroom>().Query()
             .Include(x => x.TeacherAssignments).ThenInclude(x => x.Employee)
             .Include(x => x.ChildEnrollments).ToListAsync(cancellationToken);
@@ -15,7 +15,7 @@ public sealed class ClassroomService(IUnitOfWork unitOfWork, IPermissionService 
 
     public async Task<Result<IReadOnlyList<ClassroomTeacherDto>>> GetTeachersAsync(CancellationToken cancellationToken = default)
     {
-        if (!Allowed()) return ClassroomErrors.PermissionDenied;
+        if (!AllowedRead()) return ClassroomErrors.PermissionDenied;
         var employees = await unitOfWork.Repository<Employee>().ListAsync(cancellationToken: cancellationToken);
         return Result.Success<IReadOnlyList<ClassroomTeacherDto>>(employees.OrderBy(x => x.FullName)
             .Select(x => new ClassroomTeacherDto(x.Id, x.FullName)).ToArray());
@@ -94,7 +94,7 @@ public sealed class ClassroomService(IUnitOfWork unitOfWork, IPermissionService 
 
     public async Task<Result<IReadOnlyList<ClassroomChildDto>>> GetChildrenAsync(Guid classroomId, CancellationToken cancellationToken = default)
     {
-        if (!Allowed()) return ClassroomErrors.PermissionDenied;
+        if (!AllowedRead()) return ClassroomErrors.PermissionDenied;
         if (!await unitOfWork.Repository<Classroom>().AnyAsync(x => x.Id == classroomId, cancellationToken)) return ClassroomErrors.NotFound;
         var today = DateOnly.FromDateTime(DateTime.Today);
         var assigned = (await unitOfWork.Repository<ChildClassEnrollment>().ListAsync(x => x.ClassroomId == classroomId
@@ -149,7 +149,7 @@ public sealed class ClassroomService(IUnitOfWork unitOfWork, IPermissionService 
 
     public async Task<Result<Guid?>> GetChildClassroomAsync(Guid childId, CancellationToken cancellationToken = default)
     {
-        if (!Allowed()) return ClassroomErrors.PermissionDenied;
+        if (!AllowedRead()) return ClassroomErrors.PermissionDenied;
         var today = DateOnly.FromDateTime(DateTime.Today);
         var enrollment = await unitOfWork.Repository<ChildClassEnrollment>().Query()
             .Where(x => x.ChildId == childId && x.StartDate <= today && (x.EndDate == null || x.EndDate >= today))
@@ -159,7 +159,7 @@ public sealed class ClassroomService(IUnitOfWork unitOfWork, IPermissionService 
 
     public async Task<Result<IReadOnlyList<Guid>>> GetChildClassroomsAsync(Guid childId, CancellationToken cancellationToken = default)
     {
-        if (!Allowed()) return ClassroomErrors.PermissionDenied;
+        if (!AllowedRead()) return ClassroomErrors.PermissionDenied;
         var today = DateOnly.FromDateTime(DateTime.Today);
         var ids = await unitOfWork.Repository<ChildClassEnrollment>().Query()
             .Where(x => x.ChildId == childId && x.StartDate <= today && (x.EndDate == null || x.EndDate >= today))
@@ -237,6 +237,7 @@ public sealed class ClassroomService(IUnitOfWork unitOfWork, IPermissionService 
     }
 
     private bool Allowed() => permissions.HasPermission("Classes.Manage");
+    private bool AllowedRead() => permissions.HasAnyPermission("Classes.View", "Classes.Manage", "Students.View", "Students.Create", "Students.Edit");
     private async Task AuditAsync(string action, Guid id, CancellationToken ct) =>
         await unitOfWork.Repository<AuditLog>().AddAsync(new AuditLog
         {

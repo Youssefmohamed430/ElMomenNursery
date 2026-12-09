@@ -6,7 +6,6 @@ public sealed class InventoryItemService(IUnitOfWork unitOfWork, ILogger<Invento
 {
     public async Task<Result<IReadOnlyList<InventoryItemDto>>> GetItemsAsync(InventoryItemFilter filter, CancellationToken cancellationToken = default)
     {
-        if (!Allowed("Inventory.View")) return InventoryErrors.PermissionDenied;
         var rows = await unitOfWork.Repository<InventoryItem>().Query().Include(x => x.Category).ToListAsync(cancellationToken);
         var search = ArabicNameNormalizer.Normalize(filter.SearchText);
         HashSet<Guid>? categoryIds = null;
@@ -22,7 +21,7 @@ public sealed class InventoryItemService(IUnitOfWork unitOfWork, ILogger<Invento
             && (search.Length == 0 || ArabicNameNormalizer.Normalize(x.Name).Contains(search, StringComparison.Ordinal))
             && (filter.MinPrice is null || x.UnitPrice >= filter.MinPrice)
             && (filter.MaxPrice is null || x.UnitPrice <= filter.MaxPrice))
-            .OrderBy(x => x.Category.Name, StringComparer.CurrentCulture).ThenBy(x => x.Name, StringComparer.CurrentCulture).Select(x => ToDto(x, x.Category.Name)).ToArray();
+            .OrderBy(x => x.Category?.Name ?? string.Empty, StringComparer.CurrentCulture).ThenBy(x => x.Name, StringComparer.CurrentCulture).Select(x => ToDto(x, x.Category?.Name)).ToArray();
 
 
         return Result.Success<IReadOnlyList<InventoryItemDto>>(result);
@@ -30,10 +29,8 @@ public sealed class InventoryItemService(IUnitOfWork unitOfWork, ILogger<Invento
 
     public async Task<Result<InventoryItemDto>> GetItemByIdAsync(Guid itemId, CancellationToken cancellationToken = default)
     {
-        if (!Allowed("Inventory.View")) return InventoryErrors.PermissionDenied;
         var item = await unitOfWork.Repository<InventoryItem>().Query().Include(x => x.Category).SingleOrDefaultAsync(x => x.Id == itemId, cancellationToken);
         if (item is null) return InventoryErrors.ItemNotFound;
-        var categories = await unitOfWork.Repository<InventoryCategory>().ListAsync(cancellationToken: cancellationToken);
         return Result.Success(ToDto(item));
     }
 
@@ -139,7 +136,6 @@ public sealed class InventoryItemService(IUnitOfWork unitOfWork, ILogger<Invento
 
     public async Task<Result<IReadOnlyList<InventoryItemDto>>> CheckStock(CancellationToken cancellationToken = default)
     {
-        if (!Allowed("Inventory.View")) return InventoryErrors.PermissionDenied;
         var rows = await unitOfWork.Repository<InventoryItem>().Query().Include(x => x.Category)
             .Where(x => x.IsActive && x.Quantity < 5).OrderBy(x => x.Quantity).ThenBy(x => x.Name)
             .ToListAsync(cancellationToken);

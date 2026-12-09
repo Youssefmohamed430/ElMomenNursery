@@ -23,7 +23,6 @@ public sealed class LocalPermissionService(NurseryDbContext db, ISessionManager 
         var roles = user.UserRoles.Select(x => x.Role).Append(user.Role).DistinctBy(x => x.Id).ToArray();
         var roleNames = roles.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var permissions = roles.SelectMany(x => x.RolePermissions).Select(x => x.Permission.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (roleNames.Contains("Admin")) permissions.UnionWith(AuthSeed.PermissionCodes);
         var sessionData = new UserSessionMapping(user.Id, user.Username, user.FullName,
             user.EmployeeId, roleNames, permissions, current.LoginTime);
         sessions.Login(sessionData.Adapt<UserSession>(AccountMappingConfig.Config));

@@ -4,7 +4,6 @@ public sealed class InventoryCategoryService(IUnitOfWork unitOfWork, ILogger<Inv
 {
     public async Task<Result<IReadOnlyList<InventoryCategoryDto>>> GetCategoriesAsync(InventoryCategoryFilter filter, CancellationToken cancellationToken = default)
     {
-        if (!Allowed("Inventory.View")) return InventoryErrors.PermissionDenied;
         var rows = await unitOfWork.Repository<InventoryCategory>().Query().Include(x => x.Items).Include(x => x.ParentCategory).ToListAsync(cancellationToken);
         var search = ArabicNameNormalizer.Normalize(filter.SearchText);
         var selected = rows.Where(x => (filter.IsActive is null || x.IsActive == filter.IsActive) && (search.Length == 0 || ArabicNameNormalizer.Normalize(x.Name).Contains(search, StringComparison.Ordinal))).OrderBy(x => x.Name, StringComparer.CurrentCulture).ToArray();
@@ -12,7 +11,6 @@ public sealed class InventoryCategoryService(IUnitOfWork unitOfWork, ILogger<Inv
     }
     public async Task<Result<InventoryCategoryDto>> GetCategoryByIdAsync(Guid categoryId, CancellationToken cancellationToken = default)
     {
-        if (!Allowed("Inventory.View")) return InventoryErrors.PermissionDenied;
 
         var x = await unitOfWork.Repository<InventoryCategory>()
             .Query()
@@ -24,7 +22,6 @@ public sealed class InventoryCategoryService(IUnitOfWork unitOfWork, ILogger<Inv
     }
     public async Task<Result<IReadOnlyList<InventoryCategoryLookupDto>>> GetCategoryLookupAsync(bool activeOnly, CancellationToken cancellationToken = default)
     {
-        if (!Allowed("Inventory.View")) return InventoryErrors.PermissionDenied;
 
         var rows = await unitOfWork.Repository<InventoryCategory>()
             .Query()
@@ -40,7 +37,6 @@ public sealed class InventoryCategoryService(IUnitOfWork unitOfWork, ILogger<Inv
     }
     public async Task<Result<IReadOnlyList<InventoryCategoryNodeDto>>> GetCategoryTreeAsync(bool activeOnly, CancellationToken cancellationToken = default)
     {
-        if (!Allowed("Inventory.View") && !Allowed("Payments.View")) return InventoryErrors.PermissionDenied;
         var categories = await unitOfWork.Repository<InventoryCategory>().Query()
             .Where(x => !activeOnly || x.IsActive).ToListAsync(cancellationToken);
         var ids = categories.Select(x => x.Id).ToHashSet();

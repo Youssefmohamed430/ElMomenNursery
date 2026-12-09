@@ -164,6 +164,8 @@ internal sealed class ChildrenPage : UserControl
                 && bounds[3] >= FilterTheme.FieldHeight
                 && bounds[1] + bounds[3] <= MaxFilterFieldBottom);
         var loadInProgress = false;
+        var reloadPending = false;
+        var loadVersion = 0;
         var showingDeleted = false;
         var childHighlights = new Dictionary<Guid, ChildRowHighlight>();
         var defaultGridTop = MinGridTop;
@@ -302,7 +304,9 @@ internal sealed class ChildrenPage : UserControl
             var childService = scope.ServiceProvider.GetRequiredService<IChildService>();
             var child = await childService.GetChildByIdAsync(childId);
             var attachments = await childService.GetChildAttachmentsAsync(childId);
-            var subscriptions = await scope.ServiceProvider.GetRequiredService<ISubscriptionService>().GetSubscriptionsForChildAsync(childId);
+            var subscriptions = _session.HasPermission("Subscriptions.View")
+                ? await scope.ServiceProvider.GetRequiredService<ISubscriptionService>().GetSubscriptionsForChildAsync(childId)
+                : Result.Success<IReadOnlyList<SubscriptionDto>>([]);
             if (child.IsFailure) { AppDialog.ShowInformation(this, "ملف الطفل", child.Error.Description); return; }
             if (attachments.IsFailure) { AppDialog.ShowInformation(this, "ملف الطفل", attachments.Error.Description); return; }
             if (subscriptions.IsFailure) { AppDialog.ShowInformation(this, "ملف الطفل", subscriptions.Error.Description); return; }
@@ -398,7 +402,7 @@ internal sealed class ChildrenPage : UserControl
         page.Controls.AddRange([filterPanel, actions, resultCount, grid]);
         page.Resize += (_, _) => LayoutChildrenPage();
         LayoutChildrenPage();
-        _ = RunSafeAsync(LoadChildrenAsync, "Load children");
+        Load += (_, _) => _ = RunSafeAsync(LoadChildrenAsync, "Load children");
         return page;
 
 
@@ -406,10 +410,12 @@ internal sealed class ChildrenPage : UserControl
         {
             if (loadInProgress)
             {
-                _log.Debug("Skipped child load because another load is in progress");
+                reloadPending = true;
+                loadVersion++;
                 return;
             }
             loadInProgress = true;
+            var version = ++loadVersion;
             applyButton.Enabled = false;
             clearButton.Enabled = false;
             resultCount.Text = "جارٍ تحميل الأطفال...";
@@ -470,7 +476,7 @@ internal sealed class ChildrenPage : UserControl
                     childrenResult = showingDeleted ? await service.GetDeletedChildrenAsync() : await service.GetChildrenAsync(filter);
                     childHighlights = showingDeleted ? [] : await RowHighlightPalette.LoadChildrenAsync(scope.ServiceProvider);
                 }
-                if (page.IsDisposed || grid.IsDisposed || resultCount.IsDisposed)
+                if (page.IsDisposed || grid.IsDisposed || resultCount.IsDisposed || version != loadVersion)
                 {
                     _log.Debug("Child load cancelled: page disposed");
                     return;
@@ -527,6 +533,11 @@ internal sealed class ChildrenPage : UserControl
             finally
             {
                 loadInProgress = false;
+                if (reloadPending && !page.IsDisposed)
+                {
+                    reloadPending = false;
+                    _ = RunSafeAsync(LoadChildrenAsync, "Reload children after pending change");
+                }
                 if (!page.IsDisposed && !applyButton.IsDisposed && !clearButton.IsDisposed)
                 {
                     applyButton.Enabled = true;
@@ -572,6 +583,7 @@ internal sealed class ChildrenPage : UserControl
             var right = actions.ClientSize.Width - 8;
             foreach (var button in new[] { addButton, addPendingButton, editButton, deleteButton, detailsButton, exportButton, schoolAgeButton, deletedButton, restoreButton })
             {
+                if (!button.Visible) continue;
                 right -= button.Width;
                 button.SetBounds(right, 1, button.Width, 42);
                 right -= 8;

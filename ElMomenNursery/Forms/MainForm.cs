@@ -339,14 +339,14 @@ public sealed class MainForm : ResponsiveForm
                 "الرئيسية" => BuildHomePage(),
                 "الأطفال" => new ChildrenPage(_scopeFactory, _session, _excelExportService),
                 "الموظفون" => new EmployeesPage(_scopeFactory, _session, _excelExportService),
-                "الرواتب" => new PayrollPage(_scopeFactory, _excelExportService),
+                "الرواتب" => new PayrollPage(_scopeFactory, _excelExportService, _session),
                 "الحضور" => new AttendancePage(_scopeFactory, _session, _excelExportService),
                 "الاشتراكات والمدفوعات" => new SubscriptionsPage(_scopeFactory, _session, _excelExportService),
                 "المخزن" => new InventoryPage(_scopeFactory, _session, _excelExportService),
                 "الماليات" => new FinancePage(_scopeFactory, _session, _excelExportService),
                 "الفصول" => new ClassesPage(_scopeFactory, _session, _excelExportService),
                 "إدارة المستخدمين" => new UserManagementForm(_scopeFactory, _session, _excelExportService),
-                "الإعدادات" => new SettingsPage(_scopeFactory),
+                "الإعدادات" => new SettingsPage(_scopeFactory, _session),
                 _ => BuildSectionPage(section)
             };
             if (page is ScrollableControl scrollablePage)
@@ -368,15 +368,15 @@ public sealed class MainForm : ResponsiveForm
     {
         "الرئيسية" => true,
         "الأطفال" => _session.HasPermission("Students.View"),
-        "الفصول" => _session.HasPermission("Classes.View"),
+        "الفصول" => _session.HasPermission("Classes.View") || _session.HasPermission("Classes.Manage"),
         "الحضور" => _session.HasPermission("Attendance.View") || _session.HasPermission("EmployeeAttendance.View"),
         "الموظفون" => _session.HasPermission("Employees.View"),
         "الرواتب" => _session.HasPermission("Payroll.Manage"),
         "الاشتراكات والمدفوعات" => _session.HasPermission("Subscriptions.View") || _session.HasPermission("Payments.View"),
-        "المخزن" => _session.HasPermission("Inventory.View"),
+        "المخزن" => true,
         "الماليات" => _session.HasPermission("Finance.View") || _session.HasPermission("Payments.View") || _session.HasPermission("Expenses.View") || _session.HasPermission("Finance.ManageIncome") || _session.HasPermission("Finance.ManageExpenses"),
         "إدارة المستخدمين" => _session.HasPermission("Users.View"),
-        "الإعدادات" => _session.HasPermission("Settings.View") || _session.HasPermission("Settings.Manage") || _session.Roles.Contains("Admin") || _session.Roles.Contains("Manager"),
+        "الإعدادات" => _session.HasPermission("Settings.View") || _session.HasPermission("Settings.Manage"),
         _ => true
     };
 
@@ -429,7 +429,7 @@ public sealed class MainForm : ResponsiveForm
             : "القاعدة الحالية: فعلية | التبديل للتجريبية");
         changeDatabase.Width = 330;
         changeDatabase.Height = 42;
-        var canSwitchDatabase = _session.Roles.Any(role => role is "Admin" or "Manager");
+        var canSwitchDatabase = _session.HasPermission("Settings.Manage");
         changeDatabase.Enabled = canSwitchDatabase;
         changeDatabase.Click += (_, _) =>
         {

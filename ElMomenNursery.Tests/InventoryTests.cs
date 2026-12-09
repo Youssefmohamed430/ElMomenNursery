@@ -3,6 +3,7 @@ using ElMomenNursery.Application.IServices;
 using ElMomenNursery.Application.Services;
 using ElMomenNursery.Domain.Entities;
 using ElMomenNursery.Domain.Abstractions;
+using ElMomenNursery.Domain.Enums;
 using ElMomenNursery.Infrastructure.Persistence;
 using ElMomenNursery.Infrastructure.Security;
 using Microsoft.Data.Sqlite;
@@ -102,12 +103,67 @@ public sealed class InventoryTests
     [Fact]
     public async Task View_and_manage_permissions_are_enforced()
     {
-        await using var db = await CreateDb(); var uow = new TestUnitOfWork(db);
+        await using var db = await CreateDb();
+        var categoryRow = new InventoryCategory { Name = "قرطاسية", IsActive = true };
+        var itemRow = new InventoryItem { Name = "دفتر", Category = categoryRow, CategoryId = categoryRow.Id, UnitPrice = 5m, Quantity = 8, IsActive = true };
+        db.AddRange(categoryRow, itemRow); await db.SaveChangesAsync();
+        var uow = new TestUnitOfWork(db);
         var denied = new TestPermissionService("Inventory.View", "Inventory.Manage");
         var item = new InventoryItemService(uow, NullLogger<InventoryItemService>.Instance, denied, new TestSessionManager(null));
         var category = new InventoryCategoryService(uow, NullLogger<InventoryCategoryService>.Instance, denied, new TestSessionManager(null));
-        Assert.Equal("Inventory.PermissionDenied", (await item.GetItemsAsync(new InventoryItemFilter())).Error.Code);
+        var items = await item.GetItemsAsync(new InventoryItemFilter());
+        Assert.True(items.IsSuccess); Assert.Equal(itemRow.Id, Assert.Single(items.Value).Id);
+        Assert.True((await item.GetItemByIdAsync(itemRow.Id)).IsSuccess);
+        Assert.Equal(categoryRow.Id, Assert.Single((await category.GetCategoriesAsync(new InventoryCategoryFilter())).Value).Id);
+        Assert.Single((await category.GetCategoryLookupAsync(false)).Value);
+        Assert.Single((await category.GetCategoryTreeAsync(false)).Value);
         Assert.Equal("Inventory.PermissionDenied", (await category.CreateCategoryAsync(new CreateCategoryDto { Name = "فئة", IsActive = true })).Error.Code);
+    }
+
+    [Fact]
+    public async Task Returning_posted_inventory_invoice_restores_stock_and_removes_financial_sales()
+    {
+        await using var db = await CreateDb();
+        var category = new InventoryCategory { Name = "لوازم", IsActive = true };
+        var item = new InventoryItem { Name = "دفتر", Category = category, CategoryId = category.Id, UnitPrice = 10m, Quantity = 5, IsActive = true };
+        db.AddRange(category, item); await db.SaveChangesAsync();
+        var uow = new TestUnitOfWork(db);
+        var permissions = new TestPermissionService();
+        var invoices = new InvoiceService(uow, NullLogger<InvoiceService>.Instance, permissions, new TestSessionManager(null));
+        var created = await invoices.CreateInvoiceAsync(new CreateInvoiceDto("عميل", null,
+            [new CreateInvoiceLineDto(item.Id, item.Name, 10m, 2)], ElMomenNursery.Domain.Enums.PaymentMethod.Cash, null, null));
+        Assert.True(created.IsSuccess);
+        var invoice = await db.Invoices.SingleAsync();
+        var finance = new FinanceService(uow, NullLogger<FinanceService>.Instance, permissions, new TestSessionManager(null));
+        var filter = new FinanceDateFilter { From = invoice.InvoiceDate, To = invoice.InvoiceDate };
+        Assert.Equal(20m, (await finance.GetSummaryAsync(filter)).Value.TotalInventorySaleIncome);
+        Assert.Equal(20m, (await finance.GetIncomeTransactionsAsync(filter)).Value.Single().Amount);
+        Assert.Equal(20m, (await invoices.GetInventorySalesSummaryAsync(invoice.InvoiceDate, invoice.InvoiceDate)).Value.Single().SalesTotal);
+
+        var returned = await invoices.ReturnInvoiceAsync(invoice.Id, "طلب إرجاع");
+        Assert.True(returned.IsSuccess);
+        Assert.Equal(5, (await db.InventoryItems.SingleAsync()).Quantity);
+        Assert.Equal(InvoiceStatus.Voided, (await db.Invoices.SingleAsync()).Status);
+        var movement = await db.StockMovements.SingleAsync(x => x.MovementType == ElMomenNursery.Domain.Enums.StockMovementType.Return);
+        Assert.Equal(2, movement.Quantity);
+        Assert.Equal(ElMomenNursery.Domain.Enums.StockMovementType.Return, movement.MovementType);
+        Assert.Contains(await db.AuditLogs.ToListAsync(), x => x.Action == "Invoice.Returned");
+        Assert.Equal(0m, (await finance.GetSummaryAsync(filter)).Value.TotalInventorySaleIncome);
+        Assert.Empty((await finance.GetIncomeTransactionsAsync(filter)).Value);
+        Assert.Empty((await invoices.GetInventorySalesSummaryAsync(invoice.InvoiceDate, invoice.InvoiceDate)).Value);
+        Assert.Equal(InvoiceErrors.AlreadyReturned, (await invoices.ReturnInvoiceAsync(invoice.Id, "مرة أخرى")).Error);
+        Assert.Equal(InvoiceErrors.ReturnReasonRequired, (await invoices.ReturnInvoiceAsync(invoice.Id, " ")).Error);
+    }
+
+    [Fact]
+    public async Task Returning_invoice_requires_authorized_permission()
+    {
+        await using var db = await CreateDb();
+        var invoice = new Invoice { InvoiceNumber = "I-TEST-1", InvoiceDate = DateOnly.FromDateTime(DateTime.Today), TotalAmount = 0, Status = InvoiceStatus.Posted };
+        db.Invoices.Add(invoice); await db.SaveChangesAsync();
+        var service = new InvoiceService(new TestUnitOfWork(db), NullLogger<InvoiceService>.Instance,
+            new TestPermissionService("Finance.ManageIncome", "Inventory.Manage", "Payments.Edit"), new TestSessionManager(null));
+        Assert.Equal(InvoiceErrors.PermissionDenied, (await service.ReturnInvoiceAsync(invoice.Id, "سبب")).Error);
     }
 
     [Fact]

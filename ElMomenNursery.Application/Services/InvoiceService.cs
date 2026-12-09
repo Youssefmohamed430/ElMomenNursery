@@ -4,7 +4,7 @@ public sealed class InvoiceService(IUnitOfWork uow, ILogger<InvoiceService> logg
 {
     public async Task<Result<IReadOnlyList<InvoiceListItemDto>>> GetInvoicesAsync(CancellationToken ct = default)
     {
-        if (!permissions.HasPermission("Payments.View")) return CommonErrors.PermissionDenied;
+        if (!permissions.HasAnyPermission("Payments.View", "Inventory.Manage", "Finance.ManageIncome")) return CommonErrors.PermissionDenied;
         var rows = await uow.Repository<Invoice>().Query().Include(x => x.Child).Include(x => x.Lines)
             .OrderByDescending(x => x.InvoiceDate).ThenByDescending(x => x.CreatedAt).ToListAsync(ct);
         return Result.Success<IReadOnlyList<InvoiceListItemDto>>(rows.Select(x => new InvoiceListItemDto(
@@ -31,6 +31,59 @@ public sealed class InvoiceService(IUnitOfWork uow, ILogger<InvoiceService> logg
     }
 
     private bool Allowed(string permission) => PermissionGuard.Check(permissions, permission) is null;
+
+    public async Task<Result> ReturnInvoiceAsync(Guid invoiceId, string reason, CancellationToken ct = default)
+    {
+        if (!permissions.HasAnyPermission("Finance.ManageIncome", "Inventory.Manage", "Payments.Edit")) return InvoiceErrors.PermissionDenied;
+        if (string.IsNullOrWhiteSpace(reason)) return InvoiceErrors.ReturnReasonRequired;
+        var invoice = await uow.Repository<Invoice>().Query(asNoTracking: false).Include(x => x.Lines)
+            .FirstOrDefaultAsync(x => x.Id == invoiceId, ct);
+        if (invoice is null) return InvoiceErrors.NotFound;
+        if (invoice.Status == InvoiceStatus.Voided) return InvoiceErrors.AlreadyReturned;
+        if (invoice.Status != InvoiceStatus.Posted) return InvoiceErrors.InvalidReturnStatus;
+
+        var itemIds = invoice.Lines.Where(x => x.InventoryItemId.HasValue).Select(x => x.InventoryItemId!.Value).Distinct().ToArray();
+        var items = await uow.Repository<InventoryItem>().Query(asNoTracking: false).IgnoreQueryFilters()
+            .Where(x => itemIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
+        var now = DateTimeOffset.UtcNow;
+        await uow.BeginTransactionAsync(ct);
+        try
+        {
+            foreach (var line in invoice.Lines.Where(x => x.InventoryItemId.HasValue))
+            {
+                if (!items.TryGetValue(line.InventoryItemId!.Value, out var item))
+                    throw new InvalidOperationException($"Inventory item for invoice line {line.Id} is missing.");
+                item.Quantity = checked(item.Quantity + line.Quantity);
+                await uow.Repository<StockMovement>().AddAsync(new StockMovement
+                {
+                    InventoryItemId = item.Id, InventoryItem = item, Quantity = line.Quantity,
+                    MovementType = StockMovementType.Return, OccurredAt = now, InvoiceLineId = line.Id,
+                    InvoiceLine = line, RecordedByUserId = sessions.CurrentUser?.UserId,
+                    Notes = $"إعادة فاتورة {invoice.InvoiceNumber}: {reason.Trim()}"
+                }, ct);
+            }
+            invoice.Status = InvoiceStatus.Voided;
+            invoice.UpdatedAt = now;
+            await uow.Repository<AuditLog>().AddAsync(new AuditLog
+            {
+                Action = "Invoice.Returned", EntityType = nameof(Invoice), EntityId = invoice.Id.ToString("D"),
+                UserAccountId = sessions.CurrentUser?.UserId,
+                ChangeSummary = $"invoice={invoice.InvoiceNumber};date={invoice.InvoiceDate:yyyy-MM-dd};total={invoice.TotalAmount:N2};reason={reason.Trim()}"
+            }, ct);
+            await uow.CommitTransactionAsync(ct);
+            return Result.Success("تمت إعادة الفاتورة واستعادة الكميات للمخزن.");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await uow.RollbackTransactionAsync(CancellationToken.None); throw;
+        }
+        catch (Exception ex)
+        {
+            await uow.RollbackTransactionAsync(CancellationToken.None);
+            logger.LogError(ex, "Inventory invoice return failed; invoiceId={InvoiceId}", invoiceId);
+            return PersistenceErrorMapper.FromException(ex);
+        }
+    }
 
     public async Task<Result<IReadOnlyList<InventoryItemDto>>> GetAvailableItemsAsync(CancellationToken ct = default)
     {

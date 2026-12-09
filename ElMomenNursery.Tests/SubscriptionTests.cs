@@ -100,7 +100,9 @@ public sealed class SubscriptionTests
         await using var db = await CreateDb(); var child = Child("طفل"); db.Children.Add(child); await db.SaveChangesAsync(); var service = Service(db);
         var negative = await service.CreateSubscriptionAsync(new CreateSubscriptionDto { ChildId = child.Id, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate, AmountDue = -1 });
         var reversed = await service.CreateSubscriptionAsync(new CreateSubscriptionDto { ChildId = child.Id, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate.AddDays(-1), AmountDue = 100 });
+        var forcedPaid = await service.CreateSubscriptionAsync(new CreateSubscriptionDto { ChildId = child.Id, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate, AmountDue = 100, StatusOverride = SubscriptionStatus.Paid });
         Assert.Equal(SubscriptionErrors.InvalidAmount, negative.Error); Assert.Equal(SubscriptionErrors.InvalidPeriod, reversed.Error);
+        Assert.Equal(SubscriptionErrors.InvalidStatusTransition, forcedPaid.Error);
         var created = await service.CreateSubscriptionAsync(new CreateSubscriptionDto { ChildId = child.Id, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate.AddMonths(1), AmountDue = 10 });
         var payment = await service.RecordPaymentAsync(created.Value.Id, new RecordPaymentDto(11, PaymentMethod.Cash)); Assert.Equal(SubscriptionErrors.OverpaymentNotAllowed, payment.Error);
     }
@@ -116,6 +118,50 @@ public sealed class SubscriptionTests
         await service.CancelSubscriptionAsync(sub.Id, "طلب ولي الأمر");
         var updated = await service.UpdateSubscriptionAsync(sub.Id, new UpdateSubscriptionDto { PeriodStart = sub.PeriodStart, PeriodEnd = sub.PeriodEnd, AmountDue = 100, Reason = "تعديل بيانات" });
         Assert.True(updated.IsSuccess); Assert.Equal(SubscriptionStatus.Cancelled, updated.Value.Status);
+    }
+
+    [Theory]
+    [InlineData(SubscriptionStatus.Pending, SubscriptionStatus.Waived, SubscriptionStatus.Waived)]
+    [InlineData(SubscriptionStatus.Pending, SubscriptionStatus.Cancelled, SubscriptionStatus.Cancelled)]
+    [InlineData(SubscriptionStatus.Cancelled, SubscriptionStatus.Pending, SubscriptionStatus.Pending)]
+    public async Task Update_allows_only_supported_subscription_status_transitions(SubscriptionStatus current, SubscriptionStatus target, SubscriptionStatus expected)
+    {
+        await using var db = await CreateDb();
+        var child = Child("طفل انتقال حالة");
+        var subscription = new Subscription { ChildId = child.Id, Child = child, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate.AddMonths(1), AmountDue = 100, Status = current };
+        db.AddRange(child, subscription); await db.SaveChangesAsync();
+        var result = await Service(db).UpdateSubscriptionAsync(subscription.Id, new UpdateSubscriptionDto
+        {
+            PeriodStart = subscription.PeriodStart, PeriodEnd = subscription.PeriodEnd, AmountDue = 100,
+            Reason = "تصحيح الحالة", StatusOverride = target
+        });
+        Assert.True(result.IsSuccess);
+        Assert.Equal(expected, result.Value.Status);
+        if (target == SubscriptionStatus.Waived) Assert.Equal(0m, result.Value.AmountDue);
+    }
+
+    [Theory]
+    [InlineData(SubscriptionStatus.Cancelled, SubscriptionStatus.Waived)]
+    [InlineData(SubscriptionStatus.Cancelled, SubscriptionStatus.Paid)]
+    [InlineData(SubscriptionStatus.Cancelled, SubscriptionStatus.PartiallyPaid)]
+    [InlineData(SubscriptionStatus.Waived, SubscriptionStatus.Pending)]
+    [InlineData(SubscriptionStatus.Waived, SubscriptionStatus.Paid)]
+    [InlineData(SubscriptionStatus.Pending, SubscriptionStatus.Paid)]
+    [InlineData(SubscriptionStatus.Paid, SubscriptionStatus.Pending)]
+    [InlineData(SubscriptionStatus.Paid, SubscriptionStatus.Cancelled)]
+    [InlineData(SubscriptionStatus.PartiallyPaid, SubscriptionStatus.Pending)]
+    public async Task Update_rejects_unsupported_subscription_status_transitions(SubscriptionStatus current, SubscriptionStatus target)
+    {
+        await using var db = await CreateDb();
+        var child = Child("طفل حالة غير مسموحة");
+        var subscription = new Subscription { ChildId = child.Id, Child = child, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate.AddMonths(1), AmountDue = 100, Status = current };
+        db.AddRange(child, subscription); await db.SaveChangesAsync();
+        var result = await Service(db).UpdateSubscriptionAsync(subscription.Id, new UpdateSubscriptionDto
+        {
+            PeriodStart = subscription.PeriodStart, PeriodEnd = subscription.PeriodEnd, AmountDue = 100,
+            Reason = "تصحيح الحالة", StatusOverride = target
+        });
+        Assert.Equal(SubscriptionErrors.InvalidStatusTransition, result.Error);
     }
 
     [Fact]
@@ -145,7 +191,7 @@ public sealed class SubscriptionTests
         var first = await service.CreateSubscriptionAsync(new CreateSubscriptionDto { ChildId = child.Id, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate.AddMonths(1), AmountDue = 50 });
         var second = await service.CreateSubscriptionAsync(new CreateSubscriptionDto { ChildId = child.Id, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate.AddMonths(1), AmountDue = 50 });
         Assert.Equal(SubscriptionErrors.OverlappingPeriod, second.Error);
-        var denied = new SubscriptionService(new TestUnitOfWork(db), NullLogger<SubscriptionService>.Instance, new TestPermissionService("Subscriptions.View"), new TestSessionManager(null));
+        var denied = new SubscriptionService(new TestUnitOfWork(db), NullLogger<SubscriptionService>.Instance, new TestPermissionService("Subscriptions.View", "Payments.View"), new TestSessionManager(null));
         Assert.Equal(SubscriptionErrors.PermissionDenied, (await denied.GetSubscriptionsAsync(new SubscriptionFilter())).Error);
         Assert.True((await service.CreateSubscriptionAsync(new CreateSubscriptionDto { ChildId = child.Id, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate.AddMonths(1), AmountDue = 50, ConfirmOverlappingPeriod = true })).IsSuccess);
     }

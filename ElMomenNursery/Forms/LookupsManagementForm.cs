@@ -10,17 +10,20 @@ internal sealed class LookupsManagementForm : ResponsiveForm
     private readonly IServiceScopeFactory _scopes;
     private readonly ComboBox _category = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
     private readonly DataGridView _grid = new() { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RightToLeft = RightToLeft.Yes, RowHeadersVisible = false };
-    public LookupsManagementForm(IServiceScopeFactory scopes)
+    public LookupsManagementForm(IServiceScopeFactory scopes, UserSession? session = null)
     {
         _scopes = scopes; Text = "إدارة القوائم"; Width = 760; Height = 520; MinimumSize = new Size(560, 380); RightToLeft = RightToLeft.Yes; RightToLeftLayout = true;
         foreach (var pair in new[] { ("PaymentMethod", "طرق الدفع"), ("IncomeSource", "مصادر الإيراد"), ("ExpenseCategory", "فئات المصروف"), ("JobDesignation", "المسميات الوظيفية"), ("EmployeeShiftStartTime", "مواعيد بداية دوام الموظفين"), ("FinanceType", "أنواع الحركة المالية") }) _category.Items.Add(new CategoryOption(pair.Item1, pair.Item2));
         _category.SelectedIndex = 0;
         _grid.Columns.Add("Name", "الاسم"); _grid.Columns.Add("Sort", "الترتيب"); _grid.Columns.Add("Active", "الحالة"); _grid.Columns.Add("System", "أساسي");
         var add = new Button { Text = "إضافة", AutoSize = true }; var edit = new Button { Text = "تعديل", AutoSize = true }; var toggle = new Button { Text = "تفعيل/إيقاف", AutoSize = true }; var delete = new Button { Text = "حذف", AutoSize = true };
+        var canManage = session?.HasPermission("Lookups.Manage") != false;
+        add.Visible = edit.Visible = toggle.Visible = delete.Visible = canManage;
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, RightToLeft = RightToLeft.Yes }; toolbar.Controls.AddRange([add, edit, toggle, delete]);
-        Controls.Add(_grid); Controls.Add(toolbar); Controls.Add(_category); _category.SelectedIndexChanged += async (_, _) => await LoadRows();
-        add.Click += async (_, _) => await Edit(null); edit.Click += async (_, _) => { if (Selected() is { } item) await Edit(item); };
-        toggle.Click += async (_, _) => { if (Selected() is { } item) await Save(item, item.Name, item.SortOrder, !item.IsActive); };
+        Controls.Add(_grid); Controls.Add(toolbar); Controls.Add(_category); _category.SelectedIndexChanged += (_, _) => _ = UiGuard.RunAsync(this, "Lookups.LoadRows", LoadRows);
+        add.Click += (_, _) => _ = UiGuard.RunAsync(this, "Lookups.Add", () => Edit(null));
+        edit.Click += (_, _) => _ = UiGuard.RunAsync(this, "Lookups.Edit", async () => { if (Selected() is { } item) await Edit(item); });
+        toggle.Click += (_, _) => _ = UiGuard.RunAsync(this, "Lookups.Toggle", async () => { if (Selected() is { } item) await Save(item, item.Name, item.SortOrder, !item.IsActive); });
         delete.Click += async (_, _) => await UiGuard.RunAsync(this, "Lookups.Delete", async () =>
         {
             if (Selected() is not { } item)
@@ -35,7 +38,7 @@ internal sealed class LookupsManagementForm : ResponsiveForm
             if (!ResultPresenter.Present(this, "إدارة القوائم", result)) return;
             await LoadRows();
         }, "تعذر حذف العنصر من القائمة.");
-        Shown += async (_, _) => await LoadRows();
+        Shown += (_, _) => _ = UiGuard.RunAsync(this, "Lookups.InitialLoad", LoadRows);
     }
     private LookupItemDto? Selected() => _grid.SelectedRows.Count == 0 ? null : _grid.SelectedRows[0].Tag as LookupItemDto;
     private async Task LoadRows()

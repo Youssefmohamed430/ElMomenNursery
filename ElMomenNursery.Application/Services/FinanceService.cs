@@ -165,7 +165,8 @@ public sealed class FinanceService(
                     Reference = string.IsNullOrWhiteSpace(inv.PaymentReference) ? inv.InvoiceNumber : $"{inv.InvoiceNumber} / {inv.PaymentReference}",
                     RecordedBy = inv.CreatedByUser?.FullName ?? "—",
                     CreatedAt = inv.CreatedAt,
-                    IsEditable = false
+                    IsEditable = false,
+                    IsDeletable = true
                 });
             }
 
@@ -678,7 +679,7 @@ public sealed class FinanceService(
 
     public async Task<Result> VoidSubscriptionPaymentAsync(Guid paymentId, string reason, CancellationToken cancellationToken = default)
     {
-        if (!Allowed("Finance.ManageIncome")) return CommonErrors.PermissionDenied;
+        if (!permissions.HasAnyPermission("Finance.ManageIncome", "Payments.Edit")) return CommonErrors.PermissionDenied;
         if (string.IsNullOrWhiteSpace(reason)) return SubscriptionErrors.ReasonRequired;
         try
         {

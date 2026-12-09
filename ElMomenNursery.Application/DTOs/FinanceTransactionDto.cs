@@ -16,5 +16,6 @@ public sealed class FinanceTransactionDto
     public string? RecordedBy { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public bool IsEditable { get; init; }
+    public bool IsDeletable { get; init; }
 }
 

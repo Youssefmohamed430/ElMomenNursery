@@ -1,4 +1,5 @@
 using ElMomenNursery.Application.IServices;
+using ElMomenNursery.Application.DTOs;
 using ElMomenNursery.Infrastructure.Security;
 using ElMomenNursery.Controls;
 using ElMomenNursery.Styling;
@@ -13,6 +14,7 @@ internal sealed class UserManagementForm : UserControl
     private readonly IServiceScopeFactory _scopes;
     private readonly IExcelExportService _excelExportService;
     private readonly UserSession _session;
+    private bool _initialLoadStarted;
     private readonly DataGridView _grid = new() { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
         AllowUserToDeleteRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false,
         AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RowHeadersVisible = false };
@@ -22,12 +24,14 @@ internal sealed class UserManagementForm : UserControl
     {
         _scopes = scopes; _excelExportService = excelExportService; _session = session;
         Dock = DockStyle.Fill; BackColor = BrandPalette.AppBackground; RightToLeft = RightToLeft.Yes; Padding = new Padding(24);
+        _status.Text = "جارٍ تحميل حسابات المستخدمين...";
         _grid.Columns.Add("Username", "اسم المستخدم"); _grid.Columns.Add("FullName", "الاسم");
         _grid.Columns.Add("Roles", "الأدوار"); _grid.Columns.Add("Active", "الحالة");
         _grid.Columns.Add("Id", "Id"); _grid.Columns["Id"]!.Visible = false;
         _grid.Columns.Add("IsActive", "IsActive"); _grid.Columns["IsActive"]!.Visible = false;
-        var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 58, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 100, FlowDirection = FlowDirection.RightToLeft, WrapContents = true, AutoScroll = true };
         var add = Button("إضافة حساب"); var toggle = Button("تفعيل / إيقاف الحساب"); var roles = Button("صلاحيات الأدوار");
+        var editAccount = Button("تعديل الحساب"); var deleteAccount = Button("حذف الحساب");
         var assignments = Button("تعيين أدوار");
         var resetPassword = Button("إعادة كلمة المرور");
         var export = Button("تصدير Excel");
@@ -36,18 +40,29 @@ internal sealed class UserManagementForm : UserControl
         addRole.Click += (_, _) => RunSafeEvent(CreateRoleAsync, "Create role");
         deleteRole.Click += (_, _) => RunSafeEvent(DeleteRoleAsync, "Delete role");
         export.Visible = session.HasPermission("Users.Export");
-        add.Visible = toggle.Visible = assignments.Visible = resetPassword.Visible = session.HasPermission("Users.Manage");
+        add.Visible = toggle.Visible = assignments.Visible = resetPassword.Visible = editAccount.Visible = deleteAccount.Visible = session.HasPermission("Users.Manage");
         roles.Visible = session.HasPermission("Permissions.Manage");
         add.Click += (_, _) => RunSafeEvent(() => AddAccountAsync(), "Create user account");
         toggle.Click += (_, _) => RunSafeEvent(() => ToggleAccountAsync(), "Change account state");
         roles.Click += (_, _) => RunSafeEvent(() => EditRolePermissionsAsync(), "Edit role permissions");
         assignments.Click += (_, _) => RunSafeEvent(() => AssignRolesAsync(), "Assign account roles");
         resetPassword.Click += (_, _) => RunSafeEvent(() => ResetPasswordAsync(), "Reset account password");
+        editAccount.Click += (_, _) => RunSafeEvent(EditAccountAsync, "Edit user account");
+        deleteAccount.Click += (_, _) => RunSafeEvent(DeleteAccountAsync, "Delete user account");
+        _grid.CellDoubleClick += (_, _) => { if (_session.HasPermission("Users.Manage")) RunSafeEvent(EditAccountAsync, "Edit user account"); };
         export.Click += async (_, _) => await GridExcelExport.SaveAsync((IWin32Window?)FindForm() ?? this, _grid,
             _excelExportService, "تصدير الحسابات", "الحسابات");
-        toolbar.Controls.AddRange([add, toggle, assignments, resetPassword, roles, addRole, deleteRole, export, _status]);
+        toolbar.Controls.AddRange([add, editAccount, deleteAccount, toggle, assignments, resetPassword, roles, addRole, deleteRole, export, _status]);
         Controls.Add(_grid); Controls.Add(toolbar);
-        Load += (_, _) => RunSafeEvent(() => ReloadAsync(), "Load user accounts");
+        Load += (_, _) => StartInitialLoad();
+        VisibleChanged += (_, _) => { if (Visible) StartInitialLoad(); };
+    }
+
+    private void StartInitialLoad()
+    {
+        if (_initialLoadStarted || IsDisposed) return;
+        _initialLoadStarted = true;
+        RunSafeEvent(ReloadAsync, "Load user accounts");
     }
 
     private async Task ReloadAsync()
@@ -128,6 +143,65 @@ internal sealed class UserManagementForm : UserControl
         catch (Exception exception) { _log.Error(exception, "Failed to change account status; userId={UserId}", id); _status.Text = "تعذر تحديث الحساب."; }
     }
 
+    private async Task EditAccountAsync()
+    {
+        if (_grid.SelectedRows.Count == 0) { _status.Text = "اختر حسابًا أولًا."; return; }
+        var userId = (Guid)_grid.SelectedRows[0].Cells[4].Value!;
+        var accounts = await WithServiceAsync(service => service.GetAccountsAsync());
+        var account = accounts.IsSuccess ? accounts.Value.SingleOrDefault(x => x.Id == userId) : null;
+        if (account is null) { _status.Text = accounts.IsFailure ? accounts.Error.Description : "الحساب غير موجود."; return; }
+        var roles = await WithServiceAsync(service => service.GetRolesAsync());
+        if (roles.IsFailure) { _status.Text = roles.Error.Description; return; }
+        var employees = new List<EmployeeChoice> { new(null, "بدون ربط بموظف") };
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var employeeResult = await scope.ServiceProvider.GetRequiredService<IEmployeeService>().GetEmployees();
+            if (employeeResult.IsSuccess) employees.AddRange(employeeResult.Value.Select(x => new EmployeeChoice(x.Id, x.FullName)));
+        }
+        catch (Exception exception) { _log.Warning(exception, "Employee options unavailable for user edit; userId={UserId}", userId); }
+        if (account.EmployeeId is Guid currentEmployee && employees.All(x => x.Id != currentEmployee))
+            employees.Add(new EmployeeChoice(currentEmployee, "الموظف المرتبط حاليًا"));
+
+        using var dialog = new ResponsiveForm { Text = "تعديل الحساب", Size = new Size(520, 680), MinimumSize = new Size(500, 620), StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.Sizable, RightToLeft = RightToLeft.Yes, RightToLeftLayout = true };
+        var name = Input("الاسم الكامل", 28); name.Text = account.FullName;
+        var username = Input("اسم المستخدم", 78); username.Text = account.Username;
+        var active = new CheckBox { Left = 160, Top = 128, Width = 230, Height = 32, Text = "الحساب نشط", Checked = account.IsActive };
+        var roleList = new CheckedListBox { Left = 160, Top = 170, Width = 300, Height = 185, CheckOnClick = true, RightToLeft = RightToLeft.Yes };
+        foreach (var role in roles.Value)
+        {
+            var index = roleList.Items.Add(new RoleOption(role));
+            if (account.RoleIds?.Contains(role.Id) == true) roleList.SetItemChecked(index, true);
+        }
+        var employee = new ComboBox { Left = 160, Top = 375, Width = 300, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = employees };
+        employee.SelectedItem = employees.FirstOrDefault(x => x.Id == account.EmployeeId) ?? employees[0];
+        var password = new TextBox { Left = 160, Top = 425, Width = 300, UseSystemPasswordChar = true, PlaceholderText = "اتركها فارغة دون تغيير" };
+        var save = Button("حفظ التعديلات"); save.Left = 160; save.Top = 485; save.Width = 180; save.Click += (_, _) => dialog.DialogResult = DialogResult.OK;
+        dialog.Controls.AddRange([LabelAt("الاسم الكامل", 28), name, LabelAt("اسم المستخدم", 78), username,
+            LabelAt("الحالة", 128), active, LabelAt("الأدوار", 170), roleList, LabelAt("الموظف", 375), employee,
+            LabelAt("كلمة مرور جديدة", 425), password, save]);
+        if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+        var selectedRoles = roleList.CheckedItems.Cast<RoleOption>().Select(x => x.Role.Id).ToArray();
+        var result = await WithServiceAsync(service => service.UpdateAccountAsync(userId,
+            new UpdateAccountDto(username.Text, name.Text, active.Checked, selectedRoles,
+                string.IsNullOrWhiteSpace(password.Text) ? null : password.Text, (employee.SelectedItem as EmployeeChoice)?.Id)));
+        if (result.IsFailure) AppDialog.ShowInformation(this, "تعديل الحساب", result.Error.Description);
+        _status.Text = result.Message ?? "تعذر تحديث الحساب.";
+        await ReloadAsync();
+    }
+
+    private async Task DeleteAccountAsync()
+    {
+        if (_grid.SelectedRows.Count == 0) { _status.Text = "اختر حسابًا أولًا."; return; }
+        var row = _grid.SelectedRows[0]; var userId = (Guid)row.Cells[4].Value!; var username = Convert.ToString(row.Cells[0].Value) ?? string.Empty;
+        if (!AppDialog.Confirm(this, "حذف الحساب", $"سيتم حذف حساب «{username}» نهائيًا مع الاحتفاظ بالسجلات التاريخية. هل تريد المتابعة؟")) return;
+        var result = await WithServiceAsync(service => service.DeleteAccountAsync(userId));
+        if (result.IsFailure) AppDialog.ShowInformation(this, "حذف الحساب", result.Error.Description);
+        _status.Text = result.Message ?? "تعذر حذف الحساب.";
+        await ReloadAsync();
+    }
+
     private async Task ResetPasswordAsync()
     {
         if (_grid.SelectedRows.Count == 0) { _status.Text = "اختر حسابًا أولًا."; return; }
@@ -161,7 +235,25 @@ internal sealed class UserManagementForm : UserControl
             var select = new ComboBox { Left = 25, Top = 20, Width = 390, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = roles.Value.Select(x => new RoleOption(x)).ToList() };
             var permissions = AuthSeed.PermissionCodes.Select(code => new CheckBox { Text = PermissionNameArabic(code), AutoSize = true, Tag = code, RightToLeft = RightToLeft.Yes }).ToList();
             var list = new FlowLayoutPanel { Left = 25, Top = 62, Width = 390, Height = 390, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            list.Controls.AddRange(permissions.ToArray());
+            foreach (var group in permissions.GroupBy(x => ((string)x.Tag!).Split('.', 2)[0]).OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                var moduleLabel = PermissionNameArabic(group.Key + ".View").Split(' ')[^1];
+                var groupBox = new GroupBox { Text = moduleLabel, Width = 360, Height = 185, RightToLeft = RightToLeft.Yes };
+                var contents = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Fill,
+                    FlowDirection = FlowDirection.TopDown,
+                    WrapContents = false,
+                    AutoSize = false,
+                    AutoScroll = true,
+                    RightToLeft = RightToLeft.Yes
+                };
+                var modulePermissions = group.ToArray();
+                var toggle = new Button { Text = "تحديد الكل", Width = 110, Height = 28, Margin = new Padding(4) };
+                toggle.Click += (_, _) => { var check = modulePermissions.Any(x => !x.Checked); foreach (var item in modulePermissions) item.Checked = check; toggle.Text = check ? "إلغاء الكل" : "تحديد الكل"; };
+                contents.Controls.Add(toggle); contents.Controls.AddRange(modulePermissions);
+                groupBox.Controls.Add(contents); list.Controls.Add(groupBox);
+            }
             select.SelectedIndexChanged += (_, _) =>
             {
                 var current = (select.SelectedItem as RoleOption)?.Role;
@@ -213,6 +305,7 @@ internal sealed class UserManagementForm : UserControl
     {
         public override string ToString() => RoleNameArabic(Role.Name);
     }
+    private sealed record EmployeeChoice(Guid? Id, string Name) { public override string ToString() => Name; }
 
     private static string RoleNameArabic(string name) => name switch
     {
@@ -240,7 +333,7 @@ internal sealed class UserManagementForm : UserControl
         {
             "View" => "عرض", "Create" => "إضافة", "Edit" => "تعديل", "Delete" => "حذف",
             "Manage" => "إدارة", "Record" => "تسجيل", "Export" => "تصدير Excel", "Restore" => "استعادة",
-            "ManageIncome" => "إدارة المقبوضات", "ManageExpenses" => "إدارة مصروفات", _ => parts[1]
+            "ManageIncome" => "إدارة المقبوضات", "ManageExpenses" => "إدارة مصروفات", "Advances" => "إدارة سلف", _ => parts[1]
         };
         return $"{action} {module}";
     }

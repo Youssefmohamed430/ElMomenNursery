@@ -37,11 +37,11 @@ internal sealed class InventorySalesReportForm : ResponsiveForm
         var toLabel = new Label { Text = "إلى", AutoSize = true, Padding = new Padding(0, 9, 0, 0) };
         var apply = MainForm.CreateActionButton("عرض المبيعات", true);
         var export = MainForm.CreateActionButton("تصدير Excel");
-        apply.Click += async (_, _) => await LoadSalesAsync();
-        export.Click += async (_, _) => await ExportAsync();
+        apply.Click += (_, _) => _ = UiGuard.RunAsync(this, "InventorySalesReport.Load", LoadSalesAsync);
+        export.Click += (_, _) => _ = UiGuard.RunAsync(this, "InventorySalesReport.Export", ExportAsync);
         toolbar.Controls.AddRange([fromLabel, _from, toLabel, _to, apply, export]);
         Controls.Add(_grid); Controls.Add(_summary); Controls.Add(toolbar);
-        Load += async (_, _) => await LoadSalesAsync();
+        Load += (_, _) => _ = UiGuard.RunAsync(this, "InventorySalesReport.InitialLoad", LoadSalesAsync);
     }
 
     private async Task LoadSalesAsync()

@@ -77,11 +77,11 @@ internal static class RowHighlightPalette
     internal static async Task<Dictionary<Guid, ChildRowHighlight>> LoadChildrenAsync(IServiceProvider services)
     {
         await LoadAsync(services);
-        var subscriptions = await services.GetRequiredService<ISubscriptionService>().GetSubscriptionsAsync(new());
+        var subscriptions = await services.GetRequiredService<ISubscriptionService>().GetLatestSubscriptionStatusesAsync();
         var interrupted = await services.GetRequiredService<IChildAttendanceService>().CheckAbsenceForFifteenDays();
         var highlights = new Dictionary<Guid, ChildRowHighlight>();
         if (subscriptions.IsSuccess)
-            foreach (var row in subscriptions.Value.OrderBy(x => x.PeriodStart))
+            foreach (var row in subscriptions.Value)
                 highlights[row.ChildId] = FromStatus(row.Status);
         if (interrupted.IsSuccess)
             foreach (var row in interrupted.Value) highlights[row.ChildId] = ChildRowHighlight.Interrupted;

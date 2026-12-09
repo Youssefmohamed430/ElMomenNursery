@@ -21,8 +21,11 @@ internal sealed class ClassesPage : UserControl
         var edit = CreateActionButton("تعديل");
         var delete = CreateActionButton("حذف");
         var children = CreateActionButton("إسناد الأطفال");
+        var export = CreateActionButton("تصدير Excel");
         var count = new Label { TextAlign = ContentAlignment.MiddleRight, ForeColor = BrandPalette.MutedText };
+        var loadVersion = 0;
         add.Visible = edit.Visible = delete.Visible = children.Visible = session.HasPermission("Classes.Manage");
+        export.Visible = session.HasPermission("Classes.Export");
         add.Click += (_, _) => _ = UiGuard.RunAsync(this, "Classes.Add", async () => { using var d = new ClassroomEditor(_scopes); if (d.ShowDialog(this) == DialogResult.OK) await Load(); });
         edit.Click += (_, _) => _ = UiGuard.RunAsync(this, "Classes.Edit", async () => { if (Selected() is not ClassroomRow row) return; using var d = new ClassroomEditor(_scopes, row.Id, row.Name, row.TeacherId); if (d.ShowDialog(this) == DialogResult.OK) await Load(row.Id); });
         delete.Click += (_, _) => _ = UiGuard.RunAsync(this, "Classes.Delete", async () =>
@@ -35,17 +38,29 @@ internal sealed class ClassesPage : UserControl
             await Load();
         }, "تعذر حذف الفصل.");
         children.Click += (_, _) => _ = UiGuard.RunAsync(this, "Classes.OpenChildrenDialog", async () => { if (Selected() is not ClassroomRow row) return; using var d = new ClassroomChildrenDialog(_scopes, row.Id, row.Name); if (d.ShowDialog(this) == DialogResult.OK) await Load(row.Id); });
-        page.Controls.AddRange([grid, add, edit, delete, children, count]);
-        page.Resize += (_, _) => { LayoutDataHeader(page); int y = 190; add.SetBounds(page.ClientSize.Width - 179, y, 145, 42); edit.SetBounds(add.Left - 112, y, 104, 42); delete.SetBounds(edit.Left - 104, y, 96, 42); children.SetBounds(delete.Left - 150, y, 142, 42); count.SetBounds(34, 236, 280, 26); grid.SetBounds(34, 266, page.ClientSize.Width - 68, Math.Max(220, page.ClientSize.Height - 300)); };
-        Controls.Add(page); _ = UiGuard.RunAsync(this, "Classes.InitialLoad", () => Load());
+        export.Click += (_, _) => _ = UiGuard.RunAsync(this, "Classes.Export", () => GridExcelExport.SaveAsync(this, grid, excelExportService, "تصدير الفصول", "الفصول"));
+        page.Controls.AddRange([grid, add, edit, delete, children, export, count]);
+        page.Resize += (_, _) => LayoutPage(); LayoutPage();
+        Controls.Add(page); this.Load += (_, _) => _ = UiGuard.RunAsync(this, "Classes.InitialLoad", () => Load());
+
+        void LayoutPage()
+        {
+            LayoutDataHeader(page); const int y = 190;
+            add.SetBounds(page.ClientSize.Width - 179, y, 145, 42); edit.SetBounds(add.Left - 112, y, 104, 42);
+            delete.SetBounds(edit.Left - 104, y, 96, 42); children.SetBounds(delete.Left - 150, y, 142, 42);
+            export.SetBounds(children.Left - 132, y, 124, 42);
+            count.SetBounds(34, 236, 280, 26); grid.SetBounds(34, 266, page.ClientSize.Width - 68, Math.Max(220, page.ClientSize.Height - 300));
+        }
 
         ClassroomRow? Selected() => grid.SelectedRows.Count > 0 ? grid.SelectedRows[0].Tag as ClassroomRow : null;
         async Task Load(Guid? select = null)
         {
+            var version = ++loadVersion;
             await UiGuard.RunAsync(this, "Classes.Load", async () =>
             {
                 await using var scope = _scopes.CreateAsyncScope();
                 var result = await scope.ServiceProvider.GetRequiredService<IClassroomService>().GetClassroomsAsync();
+                if (IsDisposed || version != loadVersion) return;
                 if (result.IsFailure) { AppDialog.ShowInformation(this, "الفصول", result.Error.Description); return; }
                 grid.Rows.Clear(); foreach (var room in result.Value) { var id = grid.Rows.Add(room.Name, room.TeacherName ?? "غير مسند", room.ChildCount); grid.Rows[id].Tag = new ClassroomRow(room.Id, room.Name, room.TeacherId); }
                 count.Text = $"عدد الفصول: {result.Value.Count}"; if (select.HasValue) foreach (DataGridViewRow r in grid.Rows) if (r.Tag is ClassroomRow cr && cr.Id == select) r.Selected = true;

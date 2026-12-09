@@ -4,6 +4,9 @@ public static class AccountErrors
 {
     public static readonly Error PermissionDenied = new("Accounts.PermissionDenied", "لا تملك الصلاحية اللازمة لإدارة الحسابات.");
     public static readonly Error NotFound = new("Accounts.NotFound", "الحساب أو الدور المطلوب غير موجود.");
+    public static readonly Error SelfDeleteNotAllowed = new("Accounts.SelfDeleteNotAllowed", "لا يمكن حذف الحساب المسجل دخوله حاليًا.");
+    public static readonly Error Deleted = new("Accounts.Deleted", "تم حذف الحساب.");
+    public static readonly Error EmployeeAlreadyLinked = new("Accounts.EmployeeAlreadyLinked", "هذا الموظف مرتبط بحساب مستخدم آخر.");
     public static readonly Error DuplicateUsername = new("Accounts.DuplicateUsername", "اسم المستخدم مستخدم بالفعل.");
     public static readonly Error WeakPassword = new("Accounts.WeakPassword", "كلمة المرور يجب أن تتكون من 12 حرفًا على الأقل.");
     public static readonly Error LastAdministrator = new("Accounts.LastAdministrator", "يجب إبقاء حساب مسؤول نشط واحد على الأقل.");

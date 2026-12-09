@@ -61,7 +61,11 @@ internal sealed class CashierInvoiceForm : ResponsiveForm
 
         _method.Items.AddRange(["نقدًا", "تحويل بنكي", "أخرى"]);
         _method.SelectedIndex = 0;
-        Shown += async (_, _) => await LookupOptions.LoadAsync(_scopes, _method, "PaymentMethod", ["نقدًا", "تحويل بنكي", "أخرى"]);
+        Shown += (_, _) => _ = UiGuard.RunAsync(this, "CashierInvoice.Initialize", async () =>
+        {
+            await LookupOptions.LoadAsync(_scopes, _method, "PaymentMethod", ["نقدًا", "تحويل بنكي", "أخرى"]);
+            await LoadCatalogAsync();
+        });
         ConfigureGrid();
         _grid.CellEndEdit += (_, e) => UpdateCartLine(e.RowIndex, e.ColumnIndex);
 
@@ -97,7 +101,6 @@ internal sealed class CashierInvoiceForm : ResponsiveForm
 
         remove.Click += (_, _) => RemoveSelected();
         save.Click += async (_, _) => await SaveAsync();
-        Load += async (_, _) => await LoadCatalogAsync();
     }
 
     private Control BuildDetailsSection()

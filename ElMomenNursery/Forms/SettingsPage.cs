@@ -9,6 +9,7 @@ namespace ElMomenNursery.Forms;
 internal sealed class SettingsPage : UserControl
 {
     private readonly IServiceScopeFactory _scopes;
+    private readonly UserSession _session;
     private readonly NumericUpDown _invoiceFont = new() { Minimum = 8, Maximum = 18, Value = 11, Width = 180 };
     private readonly Button _save = MainForm.CreateActionButton("حفظ إعدادات الفاتورة", true);
     private GroupBox _invoiceCard = null!;
@@ -17,9 +18,9 @@ internal sealed class SettingsPage : UserControl
     private GroupBox _colorsCard = null!;
     private readonly Dictionary<string, Button> _colorButtons = new();
 
-    public SettingsPage(IServiceScopeFactory scopes)
+    public SettingsPage(IServiceScopeFactory scopes, UserSession session)
     {
-        _scopes = scopes;
+        _scopes = scopes; _session = session;
         Dock = DockStyle.Fill;
         AutoScroll = true;
         BackColor = Color.FromArgb(245, 248, 246);
@@ -37,7 +38,7 @@ internal sealed class SettingsPage : UserControl
         var lookups = _lookupCard = CreateCard("إدارة القوائم", 140);
         var lookupInfo = new Label { Text = "إدارة طرق الدفع والمسميات الوظيفية ومصادر الإيراد ومواعيد الدوام.", AutoSize = false, Height = 42, Location = new Point(0, 38), TextAlign = ContentAlignment.MiddleRight, ForeColor = Color.FromArgb(55, 68, 60) };
         var lookupButton = MainForm.CreateActionButton("فتح إدارة القوائم"); lookupButton.Location = new Point(0, 82); lookupButton.Width = 190; lookupButton.Height = 42;
-        lookupButton.Click += (_, _) => { using var form = new LookupsManagementForm(_scopes); form.ShowDialog(FindForm()); };
+        lookupButton.Click += (_, _) => { using var form = new LookupsManagementForm(_scopes, _session); form.ShowDialog(FindForm()); };
         lookups.Controls.AddRange([lookupInfo, lookupButton]);
 
         var backup = _backupCard = CreateCard("النسخ الاحتياطي", 140);
@@ -64,9 +65,16 @@ internal sealed class SettingsPage : UserControl
         saveColors.Click += async (_, _) => await SaveRowColorsAsync(saveColors);
         colors.Controls.AddRange([colorFlow, saveColors]);
         Controls.AddRange([invoice, lookups, backup, colors, title]);
+        var canManageSettings = _session.HasPermission("Settings.Manage");
+        _save.Visible = canManageSettings;
+        saveColors.Visible = canManageSettings;
+        backup.Visible = canManageSettings;
+        lookupButton.Visible = _session.HasPermission("Lookups.View") || _session.HasPermission("Lookups.Manage");
+        _invoiceFont.Enabled = canManageSettings;
+        foreach (var colorButton in _colorButtons.Values) colorButton.Enabled = canManageSettings;
         Resize += (_, _) => LayoutCards();
         LayoutCards();
-        Load += async (_, _) => await LoadSettingsAsync();
+        Load += (_, _) => _ = UiGuard.RunAsync(this, "Settings.Load", LoadSettingsAsync);
     }
 
     private async Task LoadSettingsAsync()

@@ -50,7 +50,7 @@ public sealed class LocalAccountManagementService(NurseryDbContext db, ISessionM
 
     public async Task<Result<IReadOnlyList<RoleSummary>>> GetRolesAsync(CancellationToken cancellationToken = default)
     {
-        if (!permissions.HasAnyPermission("Roles.Manage", "Users.Manage"))
+        if (!permissions.HasAnyPermission("Roles.Manage", "Users.Manage", "Permissions.Manage"))
             return AccountErrors.PermissionDenied;
         var roles = await db.Roles.AsNoTracking().Include(x => x.RolePermissions).ThenInclude(x => x.Permission)
             .OrderBy(x => x.Name).ToListAsync(cancellationToken);
@@ -122,6 +122,85 @@ public sealed class LocalAccountManagementService(NurseryDbContext db, ISessionM
         if (saveError is not null) return saveError;
         logger.LogInformation("Account active state changed; actorId={ActorId}; targetUserId={TargetUserId}; isActive={IsActive}", actor?.UserId, userId, isActive);
         return Result.Success(AccountErrors.Updated.Description);
+    }
+
+    public async Task<Result> UpdateAccountAsync(Guid userId, UpdateAccountDto dto, CancellationToken cancellationToken = default)
+    {
+        if (!permissions.HasPermission("Users.Manage")) return AccountErrors.PermissionDenied;
+        var username = (dto.Username ?? string.Empty).Trim();
+        var fullName = (dto.FullName ?? string.Empty).Trim();
+        var roleIds = dto.RoleIds?.Distinct().ToArray() ?? [];
+        if (username.Length is < 3 or > 64 || fullName.Length is < 2 or > 200 || roleIds.Length == 0) return AccountErrors.InvalidRequest;
+        if (!string.IsNullOrEmpty(dto.NewPassword) && (dto.NewPassword.Length is < 12 or > 256
+            || !dto.NewPassword.Any(char.IsLetter) || !dto.NewPassword.Any(char.IsDigit))) return AccountErrors.WeakPassword;
+        var user = await db.UserAccounts.Include(x => x.Role).Include(x => x.UserRoles).ThenInclude(x => x.Role)
+            .SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
+        if (user is null) return AccountErrors.NotFound;
+        var actor = sessions.CurrentUser;
+        if (actor?.UserId == userId && !dto.IsActive) return AccountErrors.InvalidRequest;
+        var normalized = username.ToUpperInvariant();
+        if (await db.UserAccounts.AnyAsync(x => x.Id != userId && x.UsernameNormalized == normalized, cancellationToken))
+            return AccountErrors.DuplicateUsername;
+        if (dto.EmployeeId is Guid employeeId)
+        {
+            if (!await db.Employees.AnyAsync(x => x.Id == employeeId, cancellationToken)) return AccountErrors.InvalidRequest;
+            if (await db.UserAccounts.AnyAsync(x => x.Id != userId && x.EmployeeId == employeeId, cancellationToken)) return AccountErrors.EmployeeAlreadyLinked;
+        }
+        var roles = await db.Roles.Where(x => roleIds.Contains(x.Id)).ToListAsync(cancellationToken);
+        if (roles.Count != roleIds.Length) return AccountErrors.InvalidRequest;
+        var hadAdmin = user.Role.Name == "Admin" || user.UserRoles.Any(x => x.Role.Name == "Admin");
+        var willHaveAdmin = roles.Any(x => x.Name == "Admin");
+        if (user.IsActive && hadAdmin && (!dto.IsActive || !willHaveAdmin))
+        {
+            var adminId = await db.Roles.Where(x => x.Name == "Admin").Select(x => x.Id).SingleAsync(cancellationToken);
+            var otherAdmins = await db.UserAccounts.CountAsync(x => x.Id != userId && x.IsActive
+                && (x.RoleId == adminId || x.UserRoles.Any(r => r.RoleId == adminId)), cancellationToken);
+            if (otherAdmins == 0) return AccountErrors.LastAdministrator;
+        }
+        var previousEmployeeId = user.EmployeeId;
+        user.Username = username; user.UsernameNormalized = normalized; user.FullName = fullName;
+        user.IsActive = dto.IsActive; user.EmployeeId = dto.EmployeeId; user.UpdatedAt = DateTimeOffset.UtcNow;
+        if (!string.IsNullOrEmpty(dto.NewPassword))
+        {
+            user.PasswordHash = Hasher.HashPassword(user, dto.NewPassword);
+            user.FailedLoginAttempts = 0; user.LockoutEnd = null;
+        }
+        var desiredIds = roles.Select(x => x.Id).ToHashSet();
+        var existingIds = user.UserRoles.Select(x => x.RoleId).ToHashSet();
+        foreach (var removed in user.UserRoles.Where(x => !desiredIds.Contains(x.RoleId)).ToArray()) db.UserRoles.Remove(removed);
+        user.RoleId = roles[0].Id; user.Role = roles[0];
+        foreach (var role in roles.Where(x => !existingIds.Contains(x.Id))) db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = role.Id });
+        db.AuthenticationAuditLogs.Add(MapAudit(actor?.UserId, actor?.Username ?? string.Empty, "AccountUpdated", true,
+            $"actorId={actor?.UserId}; targetUserId={user.Id}; username={username}; active={dto.IsActive}; employeeId={dto.EmployeeId}; roleCount={roles.Count}; passwordChanged={!string.IsNullOrEmpty(dto.NewPassword)}"));
+        var saveError = await SaveChangesErrorAsync(cancellationToken);
+        if (saveError is not null) return saveError == PersistenceErrors.Unique
+            ? dto.EmployeeId is not null && dto.EmployeeId != previousEmployeeId ? AccountErrors.EmployeeAlreadyLinked : AccountErrors.DuplicateUsername
+            : saveError;
+        if (sessions.CurrentUser?.UserId == user.Id) await permissions.RefreshCurrentUserAsync(cancellationToken);
+        return Result.Success(AccountErrors.Updated.Description);
+    }
+
+    public async Task<Result> DeleteAccountAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        if (!permissions.HasPermission("Users.Manage")) return AccountErrors.PermissionDenied;
+        var actor = sessions.CurrentUser;
+        if (actor?.UserId == userId) return AccountErrors.SelfDeleteNotAllowed;
+        var user = await db.UserAccounts.Include(x => x.Role).Include(x => x.UserRoles).ThenInclude(x => x.Role)
+            .SingleOrDefaultAsync(x => x.Id == userId, cancellationToken);
+        if (user is null) return AccountErrors.NotFound;
+        var isAdmin = user.Role.Name == "Admin" || user.UserRoles.Any(x => x.Role.Name == "Admin");
+        if (user.IsActive && isAdmin)
+        {
+            var adminId = await db.Roles.Where(x => x.Name == "Admin").Select(x => x.Id).SingleAsync(cancellationToken);
+            var otherAdmins = await db.UserAccounts.CountAsync(x => x.Id != userId && x.IsActive
+                && (x.RoleId == adminId || x.UserRoles.Any(r => r.RoleId == adminId)), cancellationToken);
+            if (otherAdmins == 0) return AccountErrors.LastAdministrator;
+        }
+        db.AuthenticationAuditLogs.Add(MapAudit(actor?.UserId, actor?.Username ?? string.Empty, "AccountDeleted", true,
+            $"actorId={actor?.UserId}; deletedUserId={userId}; deletedUsername={user.Username}"));
+        db.UserAccounts.Remove(user);
+        var saveError = await SaveChangesErrorAsync(cancellationToken);
+        return saveError ?? Result.Success(AccountErrors.Deleted.Description);
     }
 
     public async Task<Result> ResetPasswordAsync(Guid userId, string newPassword, CancellationToken cancellationToken = default)
@@ -210,7 +289,7 @@ public sealed class LocalAccountManagementService(NurseryDbContext db, ISessionM
         if (saveError is not null) return saveError;
         logger.LogInformation("Role permissions changed; actorId={ActorId}; roleId={RoleId}; permissionCount={PermissionCount}", actor?.UserId, roleId, normalizedCodes.Length);
         await permissions.RefreshCurrentUserAsync(cancellationToken);
-        return Result.Success(AccountErrors.Updated.Description);
+        return Result.Success("تم حفظ الصلاحيات. ستُحدّث للحسابات النشطة لهذا الدور فورًا، وللحسابات الأخرى عند تسجيل الدخول التالي.");
     }
 
     private static AuthenticationAuditLog MapAudit(Guid? userId, string username, string action, bool success, string? description = null) =>
