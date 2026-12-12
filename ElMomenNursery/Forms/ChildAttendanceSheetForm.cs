@@ -1,4 +1,3 @@
-using System.Globalization;
 using ElMomenNursery.Application.DTOs;
 using ElMomenNursery.Application.IServices;
 using ElMomenNursery.Controls;
@@ -49,12 +48,10 @@ internal sealed class ChildAttendanceSheetForm : ResponsiveForm
             if (result.IsFailure) { AppDialog.ShowInformation(this, Text, result.Error.Description); return; }
             children = result.Value;
         }
-        var dates = Enumerable.Range(0, end.DayNumber - start.DayNumber + 1).Select(start.AddDays).ToArray();
-        var headers = new[] { "اسم الطالب" }.Concat(dates.Select(x => x.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture))).ToArray();
-        var rows = children.OrderBy(x => x.FullName).Select(x => (IReadOnlyList<string?>)new[] { x.FullName }.Concat(dates.Select(_ => string.Empty)).ToArray()).ToArray();
         using var dialog = new SaveFileDialog { Title = "حفظ كشف الحضور", Filter = "ملف Excel (*.xlsx)|*.xlsx", DefaultExt = "xlsx", AddExtension = true, FileName = $"كشف_حضور_{room.Name}_{start:yyyyMMdd}_{end:yyyyMMdd}.xlsx" };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        var resultExport = await _excel.ExportAsync(new ExcelExportData("كشف الحضور", headers, rows, $"كشف حضور {room.Name}", $"من {start:dd/MM/yyyy} إلى {end:dd/MM/yyyy}"), dialog.FileName);
+        var resultExport = await _excel.ExportAttendanceSheetAsync(new AttendanceSheetExportData(
+            room.Name, start, end, children.OrderBy(x => x.FullName).Select(x => x.FullName).ToArray()), dialog.FileName);
         ResultPresenter.Present(this, Text, resultExport);
         }
         finally { if (!IsDisposed) export.Enabled = true; }

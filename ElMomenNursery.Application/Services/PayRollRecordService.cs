@@ -342,7 +342,10 @@ public sealed class PayRollRecordService(IUnitOfWork unitOfWork, ILogger<PayRoll
         var through = end < DateOnly.FromDateTime(DateTime.Today) ? end : DateOnly.FromDateTime(DateTime.Today);
         for (var date = start; date <= through; date = date.AddDays(1))
         {
-            if (date.DayOfWeek == DayOfWeek.Friday) continue;
+            if (date.DayOfWeek == DayOfWeek.Friday ||
+                date.DayOfWeek == DayOfWeek.Saturday)
+                continue;
+
             if (!byDate.TryGetValue(date, out var row) || row.Status == AttendanceStatus.Absent) { absences++; continue; }
             if (row.Status is AttendanceStatus.Present or AttendanceStatus.Late && row.CheckInTime is DateTimeOffset checkIn)
             {

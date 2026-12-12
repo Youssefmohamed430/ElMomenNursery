@@ -3,11 +3,116 @@ using ElMomenNursery.Application.IServices;
 using ElMomenNursery.Domain.Abstractions;
 using Serilog;
 using System.Diagnostics;
+using System.Globalization;
 
 namespace ElMomenNursery.Infrastructure.Spreadsheet;
 
 public sealed class ExcelExportService : IExcelExportService
 {
+    public async Task<Result> ExportAttendanceSheetAsync(AttendanceSheetExportData data, string filePath, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        if (data.EndDate < data.StartDate || data.EndDate.DayNumber - data.StartDate.DayNumber > 366)
+            return CommonErrors.InvalidRequest;
+
+        var targetFolder = Path.GetDirectoryName(filePath) ?? string.Empty;
+        var timer = Stopwatch.StartNew();
+        try
+        {
+            await Task.Run(() =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var workbook = new XLWorkbook();
+                var worksheet = workbook.Worksheets.Add("كشف الحضور");
+                worksheet.RightToLeft = true;
+
+                var dates = Enumerable.Range(0, data.EndDate.DayNumber - data.StartDate.DayNumber + 1)
+                    .Select(data.StartDate.AddDays)
+                    .Where(date => date.DayOfWeek is not DayOfWeek.Friday and not DayOfWeek.Saturday)
+                    .ToArray();
+                var lastColumn = dates.Length + 2;
+                var headerRow = 3;
+                var lastRow = headerRow + data.ChildNames.Count;
+
+                worksheet.Cell(1, 1).Value = $"كشف حضور فصل {data.ClassroomName}";
+                worksheet.Range(1, 1, 1, lastColumn).Merge();
+                worksheet.Cell(1, 1).Style.Font.Bold = true;
+                worksheet.Cell(1, 1).Style.Font.FontSize = 16;
+                worksheet.Cell(1, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                worksheet.Cell(2, 1).Value = $"من {data.StartDate:dd/MM/yyyy} إلى {data.EndDate:dd/MM/yyyy}";
+                worksheet.Range(2, 1, 2, lastColumn).Merge();
+                worksheet.Cell(2, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+                worksheet.Cell(headerRow, 1).Value = "م";
+                worksheet.Cell(headerRow, 2).Value = "اسم الطفل";
+                for (var index = 0; index < dates.Length; index++)
+                    worksheet.Cell(headerRow, index + 3).Value = dates[index].ToString("dd/MM", CultureInfo.InvariantCulture);
+
+                var heading = worksheet.Range(headerRow, 1, headerRow, lastColumn);
+                heading.Style.Font.Bold = true;
+                heading.Style.Fill.BackgroundColor = XLColor.FromHtml("#EAF2E4");
+                heading.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                heading.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                heading.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                heading.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                worksheet.Row(headerRow).Height = 48;
+                for (var column = 3; column <= lastColumn; column++)
+                    worksheet.Cell(headerRow, column).Style.Alignment.TextRotation = 90;
+
+                for (var index = 0; index < data.ChildNames.Count; index++)
+                {
+                    var row = headerRow + index + 1;
+                    worksheet.Cell(row, 1).Value = index + 1;
+                    worksheet.Cell(row, 2).Value = data.ChildNames[index];
+                    worksheet.Row(row).Height = 19;
+                }
+
+                var table = worksheet.Range(headerRow, 1, lastRow, lastColumn);
+                table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+                table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+                table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+                if (data.ChildNames.Count > 0)
+                {
+                    worksheet.Range(headerRow + 1, 1, lastRow, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    worksheet.Range(headerRow + 1, 2, lastRow, lastColumn).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                    worksheet.Range(headerRow + 1, 2, lastRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+                }
+
+                worksheet.Column(1).Width = 4.5;
+                worksheet.Column(2).Width = 25;
+                for (var column = 3; column <= lastColumn; column++) worksheet.Column(column).Width = 3.4;
+                worksheet.SheetView.FreezeRows(headerRow);
+                worksheet.SheetView.FreezeColumns(2);
+                worksheet.PageSetup.PageOrientation = XLPageOrientation.Landscape;
+                worksheet.PageSetup.PaperSize = XLPaperSize.A4Paper;
+                worksheet.PageSetup.PagesWide = 1;
+                worksheet.PageSetup.PagesTall = 1;
+                worksheet.PageSetup.Margins.Left = 0.2;
+                worksheet.PageSetup.Margins.Right = 0.2;
+                worksheet.PageSetup.Margins.Top = 0.35;
+                worksheet.PageSetup.Margins.Bottom = 0.35;
+                worksheet.PageSetup.CenterHorizontally = true;
+                worksheet.PageSetup.PrintAreas.Add($"A1:{worksheet.Cell(lastRow, lastColumn).Address.ColumnLetter}{lastRow}");
+                workbook.SaveAs(filePath);
+            }, cancellationToken);
+            Log.ForContext<ExcelExportService>().Information("Attendance sheet export completed; operation={Operation}; durationMs={DurationMs}; targetFolder={TargetFolder}",
+                "ExportAttendanceSheet", timer.ElapsedMilliseconds, targetFolder);
+            return Result.Success("تم حفظ ملف Excel بنجاح.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception exception)
+        {
+            var kind = exception is IOException io && (io.HResult & 0xFFFF) is 32 or 33 ? "in-use"
+                : exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException ? "not-writable" : "unknown";
+            Log.ForContext<ExcelExportService>().Warning("Attendance sheet export failed; operation={Operation}; failureKind={FailureKind}; durationMs={DurationMs}; targetFolder={TargetFolder}",
+                "ExportAttendanceSheet", kind, timer.ElapsedMilliseconds, targetFolder);
+            return exception is IOException && kind == "in-use" ? FileErrors.FileInUse
+                : kind == "not-writable" ? FileErrors.NotWritable
+                : CommonErrors.InvalidRequest;
+        }
+    }
+
     public async Task<Result> ExportAsync(ExcelExportData data, string filePath, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(data);
