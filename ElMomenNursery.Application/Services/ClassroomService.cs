@@ -182,11 +182,13 @@ public sealed class ClassroomService(IUnitOfWork unitOfWork, IPermissionService 
             var today = DateOnly.FromDateTime(DateTime.Today);
             var enrollments = unitOfWork.Repository<ChildClassEnrollment>();
             var current = await enrollments.Query(asNoTracking: false).Where(x => x.ChildId == childId && x.StartDate <= today && (x.EndDate == null || x.EndDate >= today)).ToListAsync(cancellationToken);
-            foreach (var row in current.Where(x => !selected.Contains(x.ClassroomId))) row.EndDate = today < row.StartDate ? row.StartDate : today;
+            foreach (var row in current.Where(x => !selected.Contains(x.ClassroomId))) row.EndDate = startDate <= row.StartDate ? row.StartDate : startDate.AddDays(-1);
             foreach (var room in rooms.Where(r => current.All(x => x.ClassroomId != r.Id)))
             {
-                var sameDay = await enrollments.FirstOrDefaultAsync(x => x.ChildId == childId && x.ClassroomId == room.Id && x.StartDate == startDate, asNoTracking: false, cancellationToken: cancellationToken);
-                if (sameDay is not null) sameDay.EndDate = null;
+                var history = await enrollments.Query(asNoTracking: false)
+                    .Where(x => x.ChildId == childId && x.ClassroomId == room.Id)
+                    .OrderByDescending(x => x.StartDate).FirstOrDefaultAsync(cancellationToken);
+                if (history is not null && history.StartDate == startDate) history.EndDate = null;
                 else await enrollments.AddAsync(new ChildClassEnrollment { ChildId = child.Id, Child = child, ClassroomId = room.Id, Classroom = room, StartDate = startDate }, cancellationToken);
             }
             await AuditAsync("Classroom.ChildAssignmentUpdated", childId, cancellationToken);

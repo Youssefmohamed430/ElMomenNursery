@@ -60,15 +60,23 @@ public class ChildService(IUnitOfWork unitOfWork, ILogger<ChildService> logger, 
         var permissionError = PermissionGuard.Check(permissions, "Students.Edit", ChildErrors.PermissionDenied);
         if (permissionError is not null) return permissionError;
         if (childDto is null) return ChildErrors.InvalidData;
-        if (!ValidChildFields(childDto)) return ChildErrors.InvalidData;
-        if (childDto.DateOfBirth > DateOnly.FromDateTime(DateTime.Today) || childDto.DateOfBirth > childDto.EnrollmentDate)
-            return ChildErrors.InvalidData;
+        if (!childDto.IsPartialUpdate)
+        {
+            if (!ValidChildFields(childDto)) return ChildErrors.InvalidData;
+            if (childDto.DateOfBirth > DateOnly.FromDateTime(DateTime.Today) || childDto.DateOfBirth > childDto.EnrollmentDate)
+                return ChildErrors.InvalidData;
+        }
         try
         {
             var child = await unitOfWork.Repository<Child>().FirstOrDefaultAsync(c => c.Id == childId, asNoTracking: false);
             if (child == null) return ChildErrors.NotFound;
-            childDto.Adapt(child, MapsterConfigForChild.Config);
-            child.IsRegistrationComplete = true;
+            if (childDto.IsPartialUpdate)
+                ApplyPartialUpdate(child, childDto);
+            else
+            {
+                childDto.Adapt(child, MapsterConfigForChild.Config);
+                child.IsRegistrationComplete = true;
+            }
             child.UpdatedAt = DateTimeOffset.UtcNow;
             var affectedRows = await unitOfWork.SaveChangesAsync();
             if (affectedRows == 0)
@@ -323,6 +331,27 @@ public class ChildService(IUnitOfWork unitOfWork, ILogger<ChildService> logger, 
         && PhoneNumberValidator.IsValidEgyptianMobile(x.MotherPhone)
         && (string.IsNullOrWhiteSpace(x.FatherWhatsApp) || PhoneNumberValidator.IsValidEgyptianMobile(x.FatherWhatsApp))
         && (string.IsNullOrWhiteSpace(x.MotherWhatsApp) || PhoneNumberValidator.IsValidEgyptianMobile(x.MotherWhatsApp));
+
+    private static void ApplyPartialUpdate(Child child, UpdateChildDTO dto)
+    {
+        if (!string.IsNullOrWhiteSpace(dto.FullName)) child.FullName = dto.FullName.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.Address)) child.Address = dto.Address.Trim();
+        if (dto.EnrollmentDate != default) child.EnrollmentDate = dto.EnrollmentDate;
+        if (dto.DateOfBirth != default) child.DateOfBirth = dto.DateOfBirth;
+        if (dto.Gender.HasValue && Enum.IsDefined(dto.Gender.Value)) child.Gender = dto.Gender.Value;
+        if (dto.Shift.HasValue && Enum.IsDefined(dto.Shift.Value)) child.Shift = dto.Shift.Value;
+        if (!string.IsNullOrWhiteSpace(dto.FatherName)) child.FatherName = dto.FatherName.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.FatherOccupation)) child.FatherOccupation = dto.FatherOccupation.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.FatherPhone)) child.FatherPhone = dto.FatherPhone.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.FatherWhatsApp)) child.FatherWhatsApp = dto.FatherWhatsApp.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.MotherName)) child.MotherName = dto.MotherName.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.MotherOccupation)) child.MotherOccupation = dto.MotherOccupation.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.MotherPhone)) child.MotherPhone = dto.MotherPhone.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.MotherWhatsApp)) child.MotherWhatsApp = dto.MotherWhatsApp.Trim();
+        if (dto.Notes is not null) child.Notes = string.IsNullOrWhiteSpace(dto.Notes) ? null : dto.Notes.Trim();
+        if (dto.HasMedicalConditions) child.HasMedicalConditions = true;
+        if (dto.PreviouslyAttendedNursery) child.PreviouslyAttendedNursery = true;
+    }
 
     private static int CountActiveFilters(ChildFilter? filter)
     {

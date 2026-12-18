@@ -40,6 +40,7 @@ internal sealed class ChildrenPage : UserControl
         var addButton = CreateActionButton("إضافة طفل", primary: true);
         var addPendingButton = CreateActionButton("تسجيل طفل جديد");
         var editButton = CreateActionButton("تعديل البيانات");
+        var editPendingButton = CreateActionButton("تعديل البيانات");
         var deleteButton = CreateActionButton("حذف طفل");
         var detailsButton = CreateActionButton("عرض الملف");
         var exportButton = CreateActionButton("تصدير القائمة");
@@ -49,6 +50,7 @@ internal sealed class ChildrenPage : UserControl
         addButton.Visible = _session.HasPermission("Students.Create");
         addPendingButton.Visible = _session.HasPermission("Students.Create");
         editButton.Visible = _session.HasPermission("Students.Edit");
+        editPendingButton.Visible = false;
         deleteButton.Visible = _session.HasPermission("Students.Delete");
         detailsButton.Visible = _session.HasPermission("Students.View");
         exportButton.Visible = _session.HasPermission("Students.Export");
@@ -58,6 +60,7 @@ internal sealed class ChildrenPage : UserControl
         addButton.Name = "actions.add";
         addPendingButton.Name = "actions.add-pending";
         editButton.Name = "actions.edit";
+        editPendingButton.Name = "actions.edit-pending";
         deleteButton.Name = "actions.delete";
         detailsButton.Name = "actions.details";
         exportButton.Name = "actions.export";
@@ -67,6 +70,7 @@ internal sealed class ChildrenPage : UserControl
         addButton.Width = 150;
         addPendingButton.Width = 170;
         editButton.Width = 140;
+        editPendingButton.Width = 140;
         deleteButton.Width = 126;
         detailsButton.Width = 142;
         exportButton.Width = 142;
@@ -124,7 +128,7 @@ internal sealed class ChildrenPage : UserControl
         resetLayoutButton.Name = "layout.reset";
         resetLayoutButton.Width = 150;
         resetLayoutButton.Visible = false;
-        actions.Controls.AddRange([addButton, addPendingButton, editButton, deleteButton, detailsButton, exportButton, schoolAgeButton, deletedButton, restoreButton, customizeButton, resetLayoutButton]);
+        actions.Controls.AddRange([addButton, addPendingButton, editButton, editPendingButton, deleteButton, detailsButton, exportButton, schoolAgeButton, deletedButton, restoreButton, customizeButton, resetLayoutButton]);
 
         var grid = CreateGrid([
             "المعرف", "اسم الطفل", "العنوان", "تاريخ الالتحاق", "تاريخ الميلاد", "النوع", "الفترة",
@@ -137,14 +141,19 @@ internal sealed class ChildrenPage : UserControl
         var columnWidths = new[] { 265, 170, 220, 140, 140, 90, 120, 150, 140, 140, 140, 150, 140, 140, 140, 240, 120, 150, 150, 160, 160 };
         for (var columnIndex = 0; columnIndex < grid.Columns.Count; columnIndex++)
             grid.Columns[columnIndex].Width = columnWidths[columnIndex];
-        grid.SelectionChanged += (_, _) => editButton.Text = grid.SelectedRows.Count > 0 &&
-            Convert.ToString(grid.SelectedRows[0].Cells[18].Value)?.StartsWith("مبدئي", StringComparison.Ordinal) == true
-                ? "استكمال التسجيل" : "تعديل البيانات";
+        grid.SelectionChanged += (_, _) =>
+        {
+            var pending = grid.SelectedRows.Count > 0 &&
+                Convert.ToString(grid.SelectedRows[0].Cells[18].Value)?.StartsWith("مبدئي", StringComparison.Ordinal) == true;
+            editButton.Text = pending ? "استكمال التسجيل" : "تعديل البيانات";
+            editPendingButton.Visible = pending && _session.HasPermission("Students.Edit");
+        };
         resultCount.Name = "children.count";
 
         RegisterDraggable(addButton);
         RegisterDraggable(addPendingButton);
         RegisterDraggable(editButton);
+        RegisterDraggable(editPendingButton);
         RegisterDraggable(deleteButton);
         RegisterDraggable(deletedButton);
         RegisterDraggable(restoreButton);
@@ -229,6 +238,17 @@ internal sealed class ChildrenPage : UserControl
                     MessageBoxIcon.Error, MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
             }
         }, "Open child editor");
+        editPendingButton.Click += (_, _) => RunSafeEvent(async () =>
+        {
+            if (isCustomizing) return;
+            if (grid.SelectedRows.Count == 0 || grid.SelectedRows[0].Tag is not Guid childId) return;
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var childResult = await scope.ServiceProvider.GetRequiredService<IChildService>().GetChildByIdAsync(childId);
+            if (childResult.IsFailure) { AppDialog.ShowInformation(this, "تعديل بيانات طفل", childResult.Error.Description); return; }
+            if (childResult.Value.IsRegistrationComplete) return;
+            using var editor = new PendingChildEditForm(_scopeFactory, childResult.Value, _session.HasPermission("Classes.Manage"));
+            if (editor.ShowDialog(this) == DialogResult.OK) await LoadChildrenAsync();
+        }, "Edit pending child data");
         deleteButton.Click += (_, _) => RunSafeEvent(async () =>
         {
             if (isCustomizing) return;
@@ -281,6 +301,8 @@ internal sealed class ChildrenPage : UserControl
             addButton.Visible = !showingDeleted && _session.HasPermission("Students.Create");
             addPendingButton.Visible = !showingDeleted && _session.HasPermission("Students.Create");
             editButton.Visible = !showingDeleted && _session.HasPermission("Students.Edit");
+            editPendingButton.Visible = !showingDeleted && _session.HasPermission("Students.Edit") && grid.SelectedRows.Count > 0 &&
+                Convert.ToString(grid.SelectedRows[0].Cells[18].Value)?.StartsWith("مبدئي", StringComparison.Ordinal) == true;
             deleteButton.Visible = !showingDeleted && _session.HasPermission("Students.Delete");
             filterPanel.Enabled = !showingDeleted;
             await LoadChildrenAsync();
@@ -581,7 +603,7 @@ internal sealed class ChildrenPage : UserControl
         void ArrangeDefaultActions()
         {
             var right = actions.ClientSize.Width - 8;
-            foreach (var button in new[] { addButton, addPendingButton, editButton, deleteButton, detailsButton, exportButton, schoolAgeButton, deletedButton, restoreButton })
+            foreach (var button in new[] { addButton, addPendingButton, editButton, editPendingButton, deleteButton, detailsButton, exportButton, schoolAgeButton, deletedButton, restoreButton })
             {
                 if (!button.Visible) continue;
                 right -= button.Width;

@@ -82,16 +82,19 @@ public sealed class SubscriptionTests
     }
 
     [Fact]
-    public async Task Delete_with_payment_is_rejected_and_cancel_is_preserved()
+    public async Task Delete_removes_subscription_allocations_but_preserves_payment_history()
     {
         await using var db = await CreateDb(); var child = Child("طفل"); var sub = new Subscription { ChildId = child.Id, Child = child, PeriodStart = child.EnrollmentDate, PeriodEnd = child.EnrollmentDate.AddMonths(1), AmountDue = 100 };
         db.AddRange(child, sub); await db.SaveChangesAsync(); var service = Service(db);
         Assert.True((await service.RecordPaymentAsync(sub.Id, new RecordPaymentDto(10, PaymentMethod.Cash))).IsSuccess);
-        Assert.Equal(SubscriptionErrors.HasPayments, (await service.DeleteSubscriptionAsync(sub.Id)).Error);
-        Assert.True((await service.CancelSubscriptionAsync(sub.Id, "طلب ولي الأمر")).IsSuccess);
-        Assert.Equal(SubscriptionStatus.Cancelled, (await db.Subscriptions.AsNoTracking().SingleAsync()).Status);
-        Assert.Equal(SubscriptionErrors.PaymentNotAllowedForStatus,
-            (await service.RecordPaymentAsync(sub.Id, new RecordPaymentDto(10, PaymentMethod.Cash))).Error);
+        var payment = await db.Payments.SingleAsync();
+        Assert.True((await service.DeleteSubscriptionAsync(sub.Id)).IsSuccess);
+        Assert.Empty(await db.Subscriptions.ToListAsync());
+        Assert.Empty(await db.PaymentAllocations.ToListAsync());
+        var retainedPayment = await db.Payments.SingleAsync();
+        Assert.Null(retainedPayment.SubscriptionId);
+        Assert.Equal(payment.Id, retainedPayment.Id);
+        Assert.Equal(10, retainedPayment.Amount);
     }
 
     [Fact]

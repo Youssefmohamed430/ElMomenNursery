@@ -5,19 +5,20 @@ namespace ElMomenNursery.Application.DTOs;
 
 public class UpdateChildDTO
 {
-    public required string FullName { get; set; }
-    public required string Address { get; set; }
+    public bool IsPartialUpdate { get; set; }
+    public string FullName { get; set; } = string.Empty;
+    public string Address { get; set; } = string.Empty;
     public DateOnly EnrollmentDate { get; set; }
     public DateOnly DateOfBirth { get; set; }
-    public ChildGender Gender { get; set; }
-    public Shift Shift { get; set; }
-    public required string FatherName { get; set; }
+    public ChildGender? Gender { get; set; }
+    public Shift? Shift { get; set; }
+    public string FatherName { get; set; } = string.Empty;
     public string? FatherOccupation { get; set; }
-    public required string FatherPhone { get; set; }
+    public string FatherPhone { get; set; } = string.Empty;
     public string? FatherWhatsApp { get; set; }
-    public required string MotherName { get; set; }
+    public string MotherName { get; set; } = string.Empty;
     public string? MotherOccupation { get; set; }
-    public required string MotherPhone { get; set; }
+    public string MotherPhone { get; set; } = string.Empty;
     public string? MotherWhatsApp { get; set; }
     public string? Notes { get; set; }
     public bool HasMedicalConditions { get; set; }

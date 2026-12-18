@@ -40,14 +40,20 @@ public sealed class ExcelExportService : IExcelExportService
                 worksheet.Cell(1, 1).Style.Font.Bold = true;
                 worksheet.Cell(1, 1).Style.Font.FontSize = 16;
                 worksheet.Cell(1, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-                worksheet.Cell(2, 1).Value = $"من {data.StartDate:dd/MM/yyyy} إلى {data.EndDate:dd/MM/yyyy}";
+                worksheet.Cell(2, 1).Value = $"{ArabicMonthName(data.StartDate.Month)} {data.StartDate.Year}";
                 worksheet.Range(2, 1, 2, lastColumn).Merge();
                 worksheet.Cell(2, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                worksheet.Cell(2, 1).Style.Font.Bold = true;
+                worksheet.Cell(2, 1).Style.Font.FontSize = 13;
 
                 worksheet.Cell(headerRow, 1).Value = "م";
                 worksheet.Cell(headerRow, 2).Value = "اسم الطفل";
                 for (var index = 0; index < dates.Length; index++)
-                    worksheet.Cell(headerRow, index + 3).Value = dates[index].ToString("dd/MM", CultureInfo.InvariantCulture);
+                {
+                    var cell = worksheet.Cell(headerRow, index + 3);
+                    cell.Value = $"{dates[index]:dd/MM}\n{dates[index].ToString("ddd", CultureInfo.GetCultureInfo("en-US"))}";
+                    cell.Style.Alignment.WrapText = true;
+                }
 
                 var heading = worksheet.Range(headerRow, 1, headerRow, lastColumn);
                 heading.Style.Font.Bold = true;
@@ -56,9 +62,7 @@ public sealed class ExcelExportService : IExcelExportService
                 heading.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
                 heading.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
                 heading.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-                worksheet.Row(headerRow).Height = 48;
-                for (var column = 3; column <= lastColumn; column++)
-                    worksheet.Cell(headerRow, column).Style.Alignment.TextRotation = 90;
+                worksheet.Row(headerRow).Height = 38;
 
                 for (var index = 0; index < data.ChildNames.Count; index++)
                 {
@@ -81,13 +85,13 @@ public sealed class ExcelExportService : IExcelExportService
 
                 worksheet.Column(1).Width = 4.5;
                 worksheet.Column(2).Width = 25;
-                for (var column = 3; column <= lastColumn; column++) worksheet.Column(column).Width = 3.4;
+                for (var column = 3; column <= lastColumn; column++) worksheet.Column(column).Width = 6.2;
                 worksheet.SheetView.FreezeRows(headerRow);
                 worksheet.SheetView.FreezeColumns(2);
                 worksheet.PageSetup.PageOrientation = XLPageOrientation.Landscape;
                 worksheet.PageSetup.PaperSize = XLPaperSize.A4Paper;
-                worksheet.PageSetup.PagesWide = 1;
-                worksheet.PageSetup.PagesTall = 1;
+                worksheet.PageSetup.PagesWide = 0;
+                worksheet.PageSetup.PagesTall = 0;
                 worksheet.PageSetup.Margins.Left = 0.2;
                 worksheet.PageSetup.Margins.Right = 0.2;
                 worksheet.PageSetup.Margins.Top = 0.35;
@@ -112,6 +116,14 @@ public sealed class ExcelExportService : IExcelExportService
                 : CommonErrors.InvalidRequest;
         }
     }
+
+    private static string ArabicMonthName(int month) => month switch
+    {
+        1 => "يناير", 2 => "فبراير", 3 => "مارس", 4 => "أبريل",
+        5 => "مايو", 6 => "يونيو", 7 => "يوليو", 8 => "أغسطس",
+        9 => "سبتمبر", 10 => "أكتوبر", 11 => "نوفمبر", 12 => "ديسمبر",
+        _ => string.Empty
+    };
 
     public async Task<Result> ExportAsync(ExcelExportData data, string filePath, CancellationToken cancellationToken = default)
     {

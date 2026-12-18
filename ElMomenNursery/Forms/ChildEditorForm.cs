@@ -152,6 +152,28 @@ public sealed class ChildEditorForm : ResponsiveForm
 
     private async Task SaveAsync()
     {
+        if (_child is { IsRegistrationComplete: false } && _canManageClasses && !HasCompleteChildDetails())
+        {
+            _saveButton.Enabled = false;
+            try
+            {
+                if (!await SaveClassroomAssignmentAsync(_child.Id, DateOnly.FromDateTime(DateTime.Today))) return;
+                if (IsDisposed) return;
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+            catch (Exception exception)
+            {
+                _log.Error(exception, "Failed to update classroom for incomplete child; childId={ChildId}", _child.Id);
+                if (!IsDisposed) ShowValidationError("تعذر حفظ الفصل. أعد المحاولة.");
+            }
+            finally
+            {
+                if (!IsDisposed) _saveButton.Enabled = true;
+            }
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(_fullName.Text) || string.IsNullOrWhiteSpace(_address.Text) ||
             string.IsNullOrWhiteSpace(_fatherName.Text) || string.IsNullOrWhiteSpace(_fatherPhone.Text) ||
             string.IsNullOrWhiteSpace(_motherName.Text) || string.IsNullOrWhiteSpace(_motherPhone.Text))
@@ -262,7 +284,8 @@ public sealed class ChildEditorForm : ResponsiveForm
                 }
             }
 
-            if (!await SaveClassroomAssignmentAsync(childId, enrollmentDate)) return;
+            var classroomStartDate = _child is null ? enrollmentDate : DateOnly.FromDateTime(DateTime.Today);
+            if (!await SaveClassroomAssignmentAsync(childId, classroomStartDate)) return;
 
             if (IsDisposed) return;
             DialogResult = DialogResult.OK;
@@ -279,6 +302,13 @@ public sealed class ChildEditorForm : ResponsiveForm
                 _saveButton.Enabled = true;
         }
     }
+
+    private bool HasCompleteChildDetails() =>
+        !string.IsNullOrWhiteSpace(_address.Text) &&
+        !string.IsNullOrWhiteSpace(_fatherName.Text) &&
+        !string.IsNullOrWhiteSpace(_fatherPhone.Text) &&
+        !string.IsNullOrWhiteSpace(_motherName.Text) &&
+        !string.IsNullOrWhiteSpace(_motherPhone.Text);
 
     private async Task LoadClassroomsAsync()
     {
@@ -315,9 +345,8 @@ public sealed class ChildEditorForm : ResponsiveForm
         var requestedIds = new[] { (_classroom.SelectedItem as ClassroomOption)?.Id, (_classroom2.SelectedItem as ClassroomOption)?.Id }.Where(x => x.HasValue).Select(x => x!.Value).ToArray();
         if (requestedIds.Distinct().Count() != requestedIds.Length) { ShowValidationError("اختر فصلين مختلفين."); return false; }
         await using var scope = _scopes.CreateAsyncScope();
-        var effectiveStartDate = _child is null ? startDate : DateOnly.FromDateTime(DateTime.Today);
         var result = await scope.ServiceProvider.GetRequiredService<IClassroomService>()
-            .SetChildClassroomsAsync(childId, requestedIds, effectiveStartDate);
+            .SetChildClassroomsAsync(childId, requestedIds, startDate);
         if (result.IsFailure) { ShowValidationError(result.Error.Description); return false; }
         return true;
     }

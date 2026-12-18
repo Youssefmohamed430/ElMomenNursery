@@ -40,7 +40,7 @@ public sealed class ReceiptPrinterService(PrinterOptions options) : IReceiptPrin
             using var font = new Font(string.IsNullOrWhiteSpace(_options.FontName) ? "Arial" : _options.FontName,
                 Math.Clamp(_options.FontSize, 7f, 18f), FontStyle.Regular, GraphicsUnit.Point);
             using var boldFont = new Font(font, FontStyle.Bold);
-            using var titleFont = new Font(font.FontFamily, font.Size + 2, FontStyle.Bold, GraphicsUnit.Point);
+            using var titleFont = new Font(font.FontFamily, font.Size + 4, FontStyle.Bold, GraphicsUnit.Point);
             var logoPath = Path.Combine(AppContext.BaseDirectory, "Resources", "Branding", "AlMoumenNurseryLogoTransparent.png");
             var lines = BuildLines(receipt);
 
@@ -62,16 +62,30 @@ public sealed class ReceiptPrinterService(PrinterOptions options) : IReceiptPrin
                 if (File.Exists(logoPath))
                 {
                     using var logo = Image.FromFile(logoPath);
-                    var maxWidth = Math.Min(88f, textWidth * .36f);
+                    var maxWidth = Math.Min(112f, textWidth * .48f);
                     var ratio = maxWidth / logo.Width;
                     var logoHeight = logo.Height * ratio;
                     graphics.DrawImage(logo, bounds.Left + (textWidth - maxWidth) / 2, y, maxWidth, logoHeight);
                     y += logoHeight + 4;
                 }
 
-                foreach (var line in lines)
+                if (lines.Count > 0)
                 {
-                    var currentFont = line.IsTitle ? titleFont : line.IsBold ? boldFont : font;
+                    var title = lines[0];
+                    var measuredTitle = graphics.MeasureString(title.Text, titleFont, new SizeF(textWidth, bounds.Height), format);
+                    var titleHeight = Math.Max(titleFont.GetHeight(graphics) + 3, measuredTitle.Height + 2);
+                    if (y + titleHeight <= bounds.Bottom)
+                    {
+                        using var centeredFormat = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
+                        graphics.DrawString(title.Text, titleFont, Brushes.Black,
+                            new RectangleF(bounds.Left, y, textWidth, titleHeight), centeredFormat);
+                        y += titleHeight;
+                    }
+                }
+
+                foreach (var line in lines.Skip(1))
+                {
+                    var currentFont = line.IsBold ? boldFont : font;
                     var measured = graphics.MeasureString(line.Text, currentFont, new SizeF(textWidth, bounds.Height), format);
                     var lineHeight = Math.Max(currentFont.GetHeight(graphics) + 3, measured.Height + 2);
                     if (y + lineHeight > bounds.Bottom) break;

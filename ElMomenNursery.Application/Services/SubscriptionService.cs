@@ -230,13 +230,36 @@ public sealed class SubscriptionService : ISubscriptionService
     {
         if (!Allowed("Subscriptions.Manage")) return SubscriptionErrors.PermissionDenied;
         var item = await GetTrackedSubscription(id, true, ct); if (item is null) return SubscriptionErrors.NotFound;
-        if (await unitOfWork.Repository<PaymentAllocation>().AnyAsync(x => x.SubscriptionId == id, ct)
-            || await unitOfWork.Repository<Payment>().AnyAsync(x => x.SubscriptionId == id, ct)) return SubscriptionErrors.HasPayments;
-        await Audit("Subscription.Deleted", id, SubscriptionValues(item, 0), "تم الحذف", null, ct);
-        unitOfWork.Repository<Subscription>().Remove(item);
-        var saveError = await SaveChangesErrorAsync(ct);
-        if (saveError is not null) return saveError;
-        return Result.Success("تم حذف الاشتراك.");
+
+        var allocations = await unitOfWork.Repository<PaymentAllocation>().ListAsync(x => x.SubscriptionId == id, asNoTracking: false, cancellationToken: ct);
+        var payments = await unitOfWork.Repository<Payment>().ListAsync(x => x.SubscriptionId == id, asNoTracking: false, cancellationToken: ct);
+
+        await unitOfWork.BeginTransactionAsync(ct);
+        try
+        {
+            foreach (var allocation in allocations)
+                unitOfWork.Repository<PaymentAllocation>().Remove(allocation);
+
+            // Keep the financial record and receipt for audit/history; only detach it from the deleted subscription.
+            foreach (var payment in payments)
+                payment.SubscriptionId = null;
+
+            await Audit("Subscription.Deleted", id, SubscriptionValues(item, 0), "تم حذف الاشتراك مع الاحتفاظ بسجلات الدفعات", null, ct);
+            unitOfWork.Repository<Subscription>().Remove(item);
+            await unitOfWork.CommitTransactionAsync(ct);
+            return Result.Success("تم حذف الاشتراك وفصل الدفعات المرتبطة به مع الاحتفاظ بسجلاتها المالية.");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            logger.LogError(ex, "Subscription deletion failed; subscriptionId={SubscriptionId}", id);
+            return PersistenceErrorMapper.FromException(ex);
+        }
     }
 
     public async Task<Result<PaymentReceiptDto>> RecordPaymentAsync(Guid subscriptionId, RecordPaymentDto dto, CancellationToken ct = default)

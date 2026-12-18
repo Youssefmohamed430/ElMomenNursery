@@ -15,9 +15,9 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
     private readonly TextBox _name = new() { Dock = DockStyle.Fill, MaxLength = 100, PlaceholderText = "اسم الطفل فقط" };
     private readonly ComboBox _shift = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly ComboBox _classroom = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
-    private readonly DateTimePicker _start = new() { Format = DateTimePickerFormat.Short, Dock = DockStyle.Fill };
-    private readonly DateTimePicker _end = new() { Format = DateTimePickerFormat.Short, Dock = DockStyle.Fill };
-    private readonly DateTimePicker _paymentDate = new() { Format = DateTimePickerFormat.Short, Dock = DockStyle.Fill };
+    private readonly DateTimePicker _start = CreateDatePicker();
+    private readonly DateTimePicker _end = CreateDatePicker();
+    private readonly DateTimePicker _paymentDate = CreateDatePicker();
     private readonly NumericUpDown _due = new() { Minimum = 0, Maximum = 10000000, DecimalPlaces = 2, ThousandsSeparator = true, Dock = DockStyle.Fill };
     private readonly NumericUpDown _paid = new() { Minimum = 0, Maximum = 10000000, DecimalPlaces = 2, ThousandsSeparator = true, Dock = DockStyle.Fill };
     private bool _paidManuallySet;
@@ -31,7 +31,10 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
         _scopes = scopes; _session = session; Text = "تسجيل طفل جديد"; StartPosition = FormStartPosition.CenterParent;
         Size = new Size(700, 570); MinimumSize = new Size(600, 480); RightToLeft = RightToLeft.Yes; RightToLeftLayout = true;
         Font = new Font("Segoe UI", 10F); BackColor = Color.WhiteSmoke;
-        var today = DateTime.Today; _start.Value = today; _end.Value = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month)); _paymentDate.Value = today;
+        var today = DateTime.Today;
+        _start.Value = new DateTime(today.Year, today.Month, 1);
+        _end.Value = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month));
+        _paymentDate.Value = today;
         _method.Items.AddRange(["نقدًا", "تحويل بنكي", "أخرى"]); _method.SelectedIndex = 0;
         _shift.Items.AddRange([new ShiftOption(Shift.Morning, "فترة صباحية"), new ShiftOption(Shift.Afternoon, "فترة مسائية"),
             new ShiftOption(Shift.FullDay, "يوم كامل"), new ShiftOption(Shift.PeriodAndAHalf, "فترة ونصف")]);
@@ -80,6 +83,13 @@ internal sealed class ChildRegistrationForm : ResponsiveForm
     {
         foreach (var control in new Control[] { _start, _end, _due, _paid, _paymentDate, _method }) control.Enabled = enabled;
     }
+
+    private static DateTimePicker CreateDatePicker() => new()
+    {
+        Format = DateTimePickerFormat.Custom,
+        CustomFormat = "dd/MM/yyyy",
+        Dock = DockStyle.Fill
+    };
 
     private async Task LoadClassroomsAsync(bool canManageClasses)
     {

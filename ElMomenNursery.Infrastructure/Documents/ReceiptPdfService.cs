@@ -53,20 +53,15 @@ public sealed class ReceiptPdfService(string dataDirectory, PrinterOptions? prin
             {
                 column.Spacing(4);
                 void AddPair(string label, string value, bool emphasizeValue = false) => Pair(column, label, value, fontSize, emphasizeValue);
-                column.Item().AlignCenter().Row(row =>
+                if (File.Exists(logo))
                 {
-                    if (File.Exists(logo))
-                    {
-                        row.ConstantItem(66).Height(58).Image(logo).FitArea();
-                        row.ConstantItem(4);
-                    }
-                    row.RelativeItem().AlignTop().PaddingTop(26).Column(c =>
-                    {
-                        c.Item().AlignRight().Text(receipt.NurseryName).Bold().FontSize(fontSize + 1);
-                        if (!string.IsNullOrWhiteSpace(receipt.NurseryAddress)) c.Item().AlignRight().Text(receipt.NurseryAddress);
-                        if (!string.IsNullOrWhiteSpace(receipt.NurseryPhone)) c.Item().AlignRight().Text(receipt.NurseryPhone);
-                    });
-                });
+                    column.Item().AlignCenter().Width(88).Height(78).Image(logo).FitArea();
+                }
+                column.Item().AlignCenter().Text(receipt.NurseryName).Bold().FontSize(fontSize + 4);
+                if (!string.IsNullOrWhiteSpace(receipt.NurseryAddress))
+                    column.Item().AlignCenter().Text(receipt.NurseryAddress);
+                if (!string.IsNullOrWhiteSpace(receipt.NurseryPhone))
+                    column.Item().AlignCenter().Text(receipt.NurseryPhone);
                 AddPair("رقم الإيصال", receipt.ReceiptNumber);
                 AddPair("التاريخ والوقت", receipt.PaidAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"));
                 AddPair("الطفل", receipt.ChildName, emphasizeValue: true);
